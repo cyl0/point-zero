@@ -1,7 +1,6 @@
 #include "github.hpp"
 
 #include <rapidjson/document.h>
-#include <algorithm>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -16,24 +15,6 @@ const rapidjson::Value& field(const rapidjson::Value& object, const char* name) 
 std::string_view text(const rapidjson::Value& value) {
     require(value.IsString(), "invalid GitHub release text");
     return {value.GetString(), value.GetStringLength()};
-}
-std::uint32_t tag_major(std::string_view tag, Channel requested) {
-    if (tag == (requested == Channel::stable ? "iidx33-stable" : "iidx33-preview")) return 33;
-    // Keep the selected tag in this repository's download path. Version tags
-    // need no URL escaping and cannot redirect a package to another host/path.
-    if (tag.size() > 64 || !std::all_of(tag.begin(), tag.end(), [](char c) {
-            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
-                   (c >= 'A' && c <= 'Z') || c == '.' || c == '-';
-        })) return 0;
-    if (tag.starts_with('v')) tag.remove_prefix(1);
-    const auto dot = tag.find('.');
-    if (dot == tag.npos || dot == 0 || dot > 3 || dot + 1 == tag.size() || tag[0] == '0') return 0;
-    std::uint32_t major{};
-    for (const auto c : tag.substr(0, dot)) {
-        if (c < '0' || c > '9') return 0;
-        major = major * 10 + static_cast<std::uint32_t>(c - '0');
-    }
-    return major;
 }
 std::string_view publication_time(const rapidjson::Value& doc) {
     const auto value = text(field(doc, "published_at"));
@@ -70,34 +51,35 @@ PackageInfo package(const rapidjson::Value& doc) {
 }
 } // namespace
 bool newer_github_release(const GitHubRelease& left, const GitHubRelease& right) noexcept {
-    return std::tie(left.published_at, left.release_id) > std::tie(right.published_at, right.release_id);
+    const auto order = compare_versions(left.version, right.version);
+    return order ? order > 0 : std::tie(left.published_at, left.release_id) > std::tie(right.published_at, right.release_id);
 }
 ReleasePage parse_github_releases(std::string_view bytes, Channel requested, std::uint32_t major) {
     require(major > 0 && major <= 999, "invalid update major");
+    require(requested == Channel::stable || requested == Channel::preview, "invalid update channel");
     require(!bytes.empty() && bytes.size() <= 2 * 1024 * 1024 && bytes.find('\0') == bytes.npos,
             "invalid GitHub release metadata");
     rapidjson::Document doc;
     doc.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(bytes.data(), bytes.size());
     require(!doc.HasParseError() && doc.IsArray() && doc.Size() <= 100, "invalid GitHub release list");
     const rapidjson::Value* newest = nullptr;
-    std::string_view latest_time;
-    std::uint64_t latest_id{};
+    GitHubRelease result{};
     for (const auto& release : doc.GetArray()) {
         const auto& draft = field(release, "draft");
         const auto& preview = field(release, "prerelease");
         require(draft.IsBool() && preview.IsBool(), "invalid GitHub release label");
-        if (draft.GetBool() || preview.GetBool() != (requested == Channel::preview)) continue;
-        if (tag_major(text(field(release, "tag_name")), requested) != major) continue;
-        const auto time = publication_time(release);
-        const auto id = release_id(release);
-        if (!newest || std::tie(time, id) > std::tie(latest_time, latest_id)) {
+        if (draft.GetBool() || (requested == Channel::stable && preview.GetBool())) continue;
+        const auto tag = text(field(release, "tag_name"));
+        auto version = tag;
+        if (version.starts_with('v')) version.remove_prefix(1);
+        if (version_major(version) != major || preview.GetBool() != !version_prerelease(version).empty()) continue;
+        GitHubRelease candidate{std::string(tag), std::string(publication_time(release)), release_id(release), {}, {}, std::string(version)};
+        if (!newest || newer_github_release(candidate, result)) {
             newest = &release;
-            latest_time = time;
-            latest_id = id;
+            result = std::move(candidate);
         }
     }
     if (!newest) return {doc.Size(), std::nullopt};
-    GitHubRelease result{std::string(text(field(*newest, "tag_name"))), std::string(latest_time), latest_id, {}, {}};
     try { result.package = package(*newest); }
     catch (const std::runtime_error& e) { result.package_error = e.what(); }
     return {doc.Size(), std::move(result)};

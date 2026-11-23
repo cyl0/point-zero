@@ -95,7 +95,7 @@ struct State {
                 // Bind it to the verified installed generation so rollback and
                 // channel changes cannot hide an available update.
                 try {
-                    if (installed.major == game_major && installed.channel == channel &&
+                    if (installed.major == game_major &&
                         files.read(receipt, 130) == info.sha256 + '\n' + installed.id + '\n') {
                         return std::optional<std::string>{};
                     }
@@ -113,6 +113,9 @@ struct State {
                 const auto release = parse_release(manifest);
                 if (release.id != id) throw std::runtime_error("GitHub package generation mismatch");
                 if (release.major != game_major) throw std::runtime_error("GitHub package major mismatch");
+                if (release.version != selected->version ||
+                    (release.channel == Channel::preview) != !version_prerelease(selected->version).empty())
+                    throw std::runtime_error("GitHub package version/channel mismatch");
                 const auto staged = stage_generation(files, release, manifest, installed, channel,
                     [&](const Artifact& artifact, size_t limit) {
                         // Only declared payloads enter the existing transaction;

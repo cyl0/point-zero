@@ -1,5 +1,7 @@
 #pragma once
 
+#include "version.hpp"
+
 #include <cstdint>
 #include <cstddef>
 #include <atomic>
@@ -29,10 +31,11 @@ struct Artifact {
 struct Release {
     std::string id; // SHA256 of the exact plain manifest bytes
     Channel channel;
-    std::uint64_t sequence;
+    std::uint64_t sequence; // Retained for legacy updater compatibility; not version precedence.
     std::vector<Artifact> files;
     std::uint32_t core_abi{5};
-    std::uint32_t major{33};
+    std::uint32_t major{};
+    std::string version;
     const Artifact& core() const;
     // Non-null after schema-4 parsing; hand-built Release values may lack it.
     const Artifact* updater() const noexcept;
