@@ -233,6 +233,14 @@ Release parse_release(std::string_view plain_manifest) {
                    sequence.GetUint64(), {}};
     result.core_abi = core_abi.GetUint();
     result.major = major;
+    result.version = text(field(manifest, "version"));
+    require(version_major(result.version) == major, "release version/major mismatch");
+    if (result.channel == Channel::preview && version_prerelease(result.version).empty()) {
+        // Published legacy previews used the plain stable version in manifests.
+        const auto plus = result.version.find('+');
+        result.version.insert(plus == result.version.npos ? result.version.size() : plus, "-preview");
+    }
+    require(result.channel == Channel::preview || version_prerelease(result.version).empty(), "release version/channel mismatch");
     result.files.reserve(files.Size());
     std::set<std::string, PathLess> paths;
     std::set<std::string, PathLess> targets;
@@ -291,7 +299,10 @@ bool select_update(const Release& installed, const Release& candidate, Channel r
     if (major == 0) major = installed.major;
     if ((requested != Channel::stable && requested != Channel::preview) ||
         major == 0 || major > 999 || candidate.major != major ||
-        candidate.channel != requested || candidate.sequence == 0) return false;
-    return installed.major != candidate.major || installed.channel != candidate.channel || candidate.sequence > installed.sequence;
+        (candidate.channel != Channel::stable && candidate.channel != Channel::preview) ||
+        (requested == Channel::stable && candidate.channel != Channel::stable) ||
+        version_major(candidate.version) != major) return false;
+    return installed.major != candidate.major ||
+           (version_major(installed.version) == installed.major && compare_versions(candidate.version, installed.version) > 0);
 }
 } // namespace point_zero::loader
