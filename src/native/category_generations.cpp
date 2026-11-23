@@ -1235,7 +1235,7 @@ CategoryRequestResult CategoryGenerations::route_request(const CategoryRequest& 
             CategoryRootSelection closed;
             if (!request_current(before) || !g.roots->selection(closed) || closed.category != selected.category ||
                 closed.open || !read(context_.memory, g.navigation + 5, open) || open) return reject;
-            calls_.requests.sound(0x2C80);
+            calls_.requests.sound(level_folder_voice(level));
             completed = request_current(before);
             return completed ? CategoryRequestResult{Action::heading, target} : reject;
         }

@@ -4,6 +4,10 @@
 #include "feature_state.hpp"
 
 namespace point_zero::native {
+constexpr int level_folder_voice(int level) noexcept {
+    return 0x9DF0 + (level - 1) * 0x50;
+}
+
 struct CategoryNavigationSite { std::uintptr_t address{}; std::vector<std::byte> body; };
 struct CategoryNavigationCalls {
     std::uintptr_t (__fastcall* close)(std::uintptr_t navigation, std::uint8_t sound){};
