@@ -126,7 +126,7 @@ struct CategoryNavigation::State {
             if (!closed(entered) || entered.style != style ||
                 !roots->owns(entered.category, entered.id, style) || roots->level(entered.id, style) != level ||
                 roots->part(entered.id, style) <= 0) return false;
-            if (sound) calls.sound(0x2C80);
+            if (sound) calls.sound(level_folder_voice(level));
             return true;
         } catch (...) { return false; }
     }
