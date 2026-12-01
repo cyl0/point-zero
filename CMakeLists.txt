@@ -144,7 +144,7 @@ target_compile_definitions(point_zero_native_filter PRIVATE WIN32_LEAN_AND_MEAN 
 point_zero_warnings(point_zero_native_filter)
 
 add_library(point_zero_native_summary_entry OBJECT src/native/category_summary_entry.asm)
-add_library(point_zero_native_level STATIC src/native/level_population.cpp src/native/level_membership.cpp
+add_library(point_zero_native_level STATIC src/native/folder_definitions.cpp src/native/level_population.cpp src/native/level_membership.cpp
     src/native/category_storage.cpp src/native/category_storage_contract.cpp
     src/native/category_metadata.cpp src/native/category_metadata_contract.cpp
     src/native/category_summary.cpp src/native/category_summary_contract.cpp
@@ -171,8 +171,7 @@ target_link_libraries(point_zero_native_browsing PUBLIC point_zero_native_level
 target_compile_definitions(point_zero_native_browsing PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 point_zero_warnings(point_zero_native_browsing)
 
-add_library(point_zero_native_folders STATIC src/native/folder_definitions.cpp
-    src/native/folder_art.cpp src/native/folder_art_contract.cpp)
+add_library(point_zero_native_folders STATIC src/native/folder_art.cpp src/native/folder_art_contract.cpp)
 target_include_directories(point_zero_native_folders PUBLIC include src)
 target_link_libraries(point_zero_native_folders PUBLIC point_zero_native_catalog
     point_zero_native_memory point_zero_native_state)

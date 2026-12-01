@@ -1,4 +1,5 @@
 #include "category_bank.hpp"
+#include "folder_definitions.hpp"
 
 #include <windows.h>
 #include <algorithm>
@@ -51,7 +52,7 @@ struct CategoryBank::Backing {
     CategoryNativeCalls storage_calls;
     CategoryBankCalls calls;
     CategoryBadgeCalls badges;
-    std::array<CategoryDefinition, per_style> definitions{};
+    int building_style{};
     std::array<std::unique_ptr<Slot>, count> slots;
     std::array<CategoryAccessBinding, count> bindings{};
     std::array<std::array<int, 2>, 24> preferences{};
@@ -101,19 +102,14 @@ struct CategoryBank::Backing {
 thread_local CategoryBank::Backing* CategoryBank::Backing::constructing{};
 
 CategoryBank::CategoryBank(MemoryView memory, CategoryNativeCalls storage, CategoryBankCalls calls,
-                          CategoryBadgeCalls badges, std::span<const CategoryMetadataEntry> definitions) {
+                          CategoryBadgeCalls badges) {
     if (!memory.read || !memory.query || !storage.construct || !storage.initialize || !storage.assign_string ||
         !storage.insert || !storage.destroy || storage.auxiliary_vtable < 0x10000 ||
         !calls.calculate || !calls.set_difficulty || !calls.sort ||
         !badges.music_owner || !badges.event_owner || !badges.chart_at || !badges.music_of ||
-        !badges.weekly || !badges.recommend || !badges.shop || !badges.kac || definitions.size() != per_style)
+        !badges.weekly || !badges.recommend || !badges.shop || !badges.kac)
         throw std::invalid_argument("incomplete native category bank dependencies");
-    for (std::size_t n = 0; n < definitions.size(); ++n)
-        if (definitions.front().id < 230 || definitions.front().id > INT_MAX - per_style - 230 ||
-            definitions[n].id != definitions.front().id + static_cast<int>(n) || definitions[n].definition.difficulty_locked != 1)
-            throw std::invalid_argument("invalid native category bank definitions");
-    backing_ = std::make_unique<Backing>(memory, storage, calls, badges, definitions.front().id);
-    for (std::size_t n = 0; n < definitions.size(); ++n) backing_->definitions[n] = definitions[n].definition;
+    backing_ = std::make_unique<Backing>(memory, storage, calls, badges, first_id);
 }
 CategoryBank::~CategoryBank() noexcept {
     // Summaries must survive along with category allocations. Retaining just
@@ -159,15 +155,19 @@ bool CategoryBank::build_native(std::uintptr_t manager, std::uintptr_t list, Lev
         const auto members = part < 2 ? membership.all(style, level) : membership.decimal(style, level, part - 2);
         b.member_counts[n] = members.size();
         if (members.empty()) continue;
+        b.building_style = style;
+        const int tier = part >= 2 ? members.front().tier : -1;
         char label[16]{};
         if (part == 0) std::snprintf(label, sizeof(label), "LEVEL %d", level);
         else if (part == 1) std::snprintf(label, sizeof(label), "LEVEL %d ALL", level);
+        else if (tier >= 0) std::snprintf(label, sizeof(label), "%d%s", level, ratings::tier_labels[tier].data());
         else std::snprintf(label, sizeof(label), "%d.%d", level, part - 2);
         b.slots[n] = std::make_unique<Backing::Slot>(b.memory, b.storage_calls);
         auto& slot = *b.slots[n];
         auto& binding = b.bindings[n];
+        binding.definition = &folder_definition(level, part, tier);
         b.native_started = true;
-        if (!slot.storage.build(manager, binding.id, binding.style, b.definitions[local], label, members)) {
+        if (!slot.storage.build(manager, binding.id, binding.style, *binding.definition, label, members)) {
             if (slot.storage.state() == CategoryStorageState::uncertain) b.state = CategoryBankState::uncertain;
             return false;
         }
@@ -224,7 +224,6 @@ bool CategoryBank::reset_rejected() noexcept {
         // only the state enum or weakening the one-attempt build boundary.
         auto replacement = std::make_unique<Backing>(backing_->memory, backing_->storage_calls,
                                                      backing_->calls, backing_->badges, backing_->first);
-        replacement->definitions = backing_->definitions;
         backing_ = std::move(replacement);
         attempted_ = false;
         return true;
@@ -268,7 +267,7 @@ const CategoryDefinition* CategoryBank::active_definition(std::uintptr_t manager
     const auto* b = Backing::constructing;
     if (!b || b->manager != manager || id < b->first || id - b->first >= per_style) return nullptr;
     const auto local = static_cast<std::size_t>(id - b->first);
-    return b->bindings[local].category || b->bindings[per_style + local].category ? &b->definitions[local] : nullptr;
+    return b->bindings[b->building_style * per_style + local].definition;
 }
 int CategoryBank::base_id() const noexcept { return backing_->first; }
 bool CategoryBank::owned(int id, int style) const noexcept {

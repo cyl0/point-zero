@@ -1,4 +1,5 @@
 #include "dan.hpp"
+#include "chart_badge.hpp"
 #include "build_bindings.hpp"
 #include "cup_contract.hpp"
 #include "list.hpp"
@@ -8,7 +9,6 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
-#include <stdexcept>
 
 namespace point_zero::native {
 namespace {
@@ -19,7 +19,6 @@ constexpr std::array families{CupRenderer::family, ListRenderer::family};
 }
 
 struct DanRenderer::State {
-    struct Image { alignas(8) std::array<std::byte, 40> args{}; };
     struct Frame {
         std::uintptr_t scene{};
         std::uint32_t stream{};
@@ -33,7 +32,7 @@ struct DanRenderer::State {
         std::uint32_t stream{};
         int mc{};
         std::array<int, 3> children{};
-        int value{-1}, difficulty{-1};
+        int value{-1}, difficulty{-1}, tier{-1};
         bool restoring{};
     };
     MemoryView memory;
@@ -41,10 +40,7 @@ struct DanRenderer::State {
     FeatureState& feature;
     CupAfp afp;
     const std::uint32_t scene_layer_offset;
-    int (__fastcall* image_info)(void*, std::uint32_t, const char*){};
-    int (__fastcall* arguments)(void*, const void*){};
-    int (__fastcall* bind_image)(int, const void*, int){};
-    std::array<std::array<Image, 25>, 5> images{};
+    std::array<std::array<CupImage, list_art::glyph_count>, 5> images{};
     // Four rows, with room for their retiring animation siblings/generations.
     std::array<Owner, 32> owners{};
     std::array<std::uintptr_t, 2> slots{};
@@ -58,12 +54,7 @@ struct DanRenderer::State {
     explicit State(const AdapterContext& context)
         : memory(context.memory), catalog(context.catalog), feature(context.state),
           afp(admit_cup_calls(memory, context.modules.afp, context.modules.utils)),
-          scene_layer_offset(game_bindings(context.modules.game.range).dan_contract.scene_layer_offset) {
-        image_info = reinterpret_cast<decltype(image_info)>(resolve_export(memory, context.modules.utils, 71));
-        arguments = reinterpret_cast<decltype(arguments)>(resolve_export(memory, context.modules.utils, 77));
-        bind_image = reinterpret_cast<decltype(bind_image)>(resolve_export(memory, context.modules.afp, 137));
-        if (!image_info || !arguments || !bind_image) throw std::runtime_error("Dan image calls unavailable");
-    }
+          scene_layer_offset(game_bindings(context.modules.game.range).dan_contract.scene_layer_offset) {}
     bool same_thread() const noexcept { return thread && thread == GetCurrentThreadId(); }
     bool live() const {
         for (std::size_t i = 0; i < slots.size(); ++i) {
@@ -89,14 +80,10 @@ struct DanRenderer::State {
         if (afp.animation_info(info, packages[0], "lab_glyph_bs") ||
             (std::uint32_t(info[3]) & 0x70000000U) != 0x30000000U) return false;
         component = std::uint32_t(info[3]);
-        for (int difficulty = 0; difficulty < 5; ++difficulty) for (int glyph = 1; glyph < 25; ++glyph) {
-            if (glyph == 13) continue;
-            char resource[32]{};
-            if (glyph <= 12) std::snprintf(resource, sizeof(resource), "lab_lg_%d_%02d", difficulty, glyph);
-            else std::snprintf(resource, sizeof(resource), "pz_lf_%d_%d", difficulty, glyph == 24 ? 13 : glyph - 14);
-            alignas(8) std::array<std::byte, 64> image{};
-            if (image_info(image.data(), packages[1], resource) ||
-                arguments(images[difficulty][glyph].args.data(), image.data())) return false;
+        for (int difficulty = 0; difficulty < 5; ++difficulty) for (int glyph = 1; glyph < list_art::glyph_count; ++glyph) {
+            char resource[48]{};
+            if (!list_art::glyph_name(difficulty, false, glyph, resource)) continue;
+            if (!afp.load_image(packages[1], resource, images[difficulty][glyph])) return false;
         }
         return live();
     }
@@ -158,8 +145,9 @@ struct DanRenderer::State {
         if (!found || (owner && (owner->restoring || owner->scene != current.scene ||
                                 owner->stream != current.stream))) return fallback();
         list_art::Placement placement;
-        const int value = current.chart->effective_tenths, difficulty = current.chart->key.difficulty;
-        if (!list_art::placement(false, value, placement)) return fallback();
+        const int value = badge_reference(*current.chart), difficulty = current.chart->key.difficulty;
+        const int tier = current.chart->tier;
+        if (!list_art::placement(false, value, placement, tier)) return fallback();
         if (!owner) {
             for (auto& candidate : owners) {
                 collect(candidate);
@@ -168,7 +156,7 @@ struct DanRenderer::State {
             if (!owner) return false;
         }
         const bool fresh = !owner->mc;
-        const bool changed = fresh || owner->value != value || owner->difficulty != difficulty;
+        const bool changed = fresh || owner->value != value || owner->difficulty != difficulty || owner->tier != tier;
         if (fresh) {
             owner->scene = current.scene; owner->stream = current.stream; owner->mc = mc;
             if (afp.attach(mc, component) || afp.control(mc, 0xF04, 0)) return fallback();
@@ -184,12 +172,17 @@ struct DanRenderer::State {
             // the shared list composition 10px left, preserving both margins
             // and the native glyph height without moving stage labels/titles.
             const float position[]{float(part.x) - 10.f, float(part.y)};
-            if (bind_image(child, images[difficulty][part.glyph].args.data(), 0) ||
+            // Both presentations retain the same three children. Restore the
+            // point's unit scale when a decimal replaces a tier on this row.
+            const float size = tier >= 0 ? 0.f : 1.f;
+            const float scale[]{size, size};
+            if (afp.bind_image(child, images[difficulty][part.glyph].args.data(), 0) ||
+                (i == 1 && afp.property(child, 0x1003, reinterpret_cast<std::intptr_t>(scale))) ||
                 afp.property(child, 0x1000, reinterpret_cast<std::intptr_t>(position)) ||
                 afp.property(child, 0x101E, 1)) return fallback();
         }
         if (!feature.view().enabled()) return fallback();
-        owner->value = value; owner->difficulty = difficulty;
+        owner->value = value; owner->difficulty = difficulty; owner->tier = tier;
         result = 0;
         return true;
     }

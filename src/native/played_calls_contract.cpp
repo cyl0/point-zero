@@ -20,10 +20,7 @@ std::uintptr_t target(MemoryView memory, ImageRange image, std::uint32_t rva) {
 }
 }
 PlayedNativeCalls admit_played_calls(MemoryView memory, const NativeModules& modules) {
-    return admit_played_calls(memory, modules, admit_cup_calls(memory, modules.afp, modules.utils));
-}
-
-PlayedNativeCalls admit_played_calls(MemoryView memory, const NativeModules& modules, const CupAfp& shared) {
+    const auto shared = admit_cup_calls(memory, modules.afp, modules.utils);
     const auto game = modules.game.range, core = modules.afp.range;
     const auto& bindings = game_bindings(game).played_calls_contract;
     PlayedNativeCalls result;
@@ -32,10 +29,10 @@ PlayedNativeCalls admit_played_calls(MemoryView memory, const NativeModules& mod
     result.chart.relative = reinterpret_cast<decltype(result.chart.relative)>(target(memory, game, bindings.relative_import_rva));
     result.chart.style = reinterpret_cast<decltype(result.chart.style)>(code(memory, game, bindings.chart_style_rva));
     result.package = shared.package;
-    result.image_info = reinterpret_cast<decltype(result.image_info)>(resolve_export(memory, modules.utils, 71));
-    result.arguments = reinterpret_cast<decltype(result.arguments)>(resolve_export(memory, modules.utils, 77));
+    result.image_info = shared.image_info;
+    result.arguments = shared.arguments;
     result.animation_info = shared.animation_info;
-    result.bind = reinterpret_cast<decltype(result.bind)>(resolve_export(memory, modules.afp, 137));
+    result.bind = shared.bind_image;
     result.attach = shared.attach;
     result.control = shared.control;
     result.property = reinterpret_cast<decltype(result.property)>(target(memory, game, bindings.property_import_rva));

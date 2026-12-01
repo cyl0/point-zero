@@ -39,7 +39,10 @@ public:
     bool bitmap(int mc, const char* name, int mode, int& result, StockBitmap) noexcept;
 
 private:
-    struct Parts { std::uint32_t whole[13]{}, fraction[10]{}, point{}; };
+    struct Parts {
+        std::uint32_t whole[13]{}, fraction[10]{}, point{};
+        std::array<CupImage, 10> tiers{};
+    };
     struct Binding {
         std::uintptr_t owner{}, music{};
         int song{}, style{-1};
@@ -61,7 +64,7 @@ private:
     struct Owner {
         std::uintptr_t owner{};
         std::uint32_t stream{}, parts[3]{};
-        int mc{}, children[3]{}, inks[3]{}, value{-1}, palette{-1};
+        int mc{}, children[3]{}, inks[3]{}, value{-1}, tier{-1}, palette{-1};
         bool restoring{};
     };
     MemoryView memory_;

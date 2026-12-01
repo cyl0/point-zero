@@ -35,8 +35,8 @@ public:
     ListRenderer& operator=(const ListRenderer&) = delete;
     ListRenderer(ListRenderer&&) = delete;
     ListRenderer& operator=(ListRenderer&&) = delete;
-    // One attempt on the admitted menu thread while preparing. Resolves230
-    // needed glyphs +3 B84 backgrounds using a private AssetOwner's loaded slot.
+    // One attempt on the admitted menu thread while preparing. Resolves all
+    // decimal/tier glyphs and three B84 backgrounds using a private AssetOwner's loaded slot.
     bool preload(std::uintptr_t slot) noexcept;
     // true means handled. false means no visible custom submission remains and
     // the hook must forward the native original exactly once. No stock call is
@@ -56,7 +56,7 @@ private:
     FeatureState& state_;
     PZ_NativeHost host_;
     ListNativeCalls calls_;
-    std::array<std::array<std::array<Image, 25>, 2>, 5> images_{};
+    std::array<std::array<std::array<Image, list_art::glyph_count>, 2>, 5> images_{};
     std::array<Image, 3> backgrounds_{};
     std::uintptr_t slot_{};
     std::uint32_t package_{}, thread_{};

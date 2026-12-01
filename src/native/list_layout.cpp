@@ -2,13 +2,35 @@
 #include "list_metrics.hpp"
 
 #include <cmath>
+#include <cstdio>
 
 namespace point_zero::native::list_art {
-bool placement(bool compact, int tenths, Placement& out) noexcept {
+bool glyph_name(int difficulty, bool compact, int glyph, char (&name)[48]) noexcept {
+    if (glyph == 13) return false; // The old stock point is not used by B84.
+    if (glyph <= 12)
+        std::snprintf(name, sizeof(name), "lab_lg_%d_%02d%s", difficulty, glyph, compact ? "s" : "");
+    else if (glyph < first_tier_glyph)
+        std::snprintf(name, sizeof(name), compact ? "pz_lfc_%d_%d" : "pz_lf_%d_%d",
+                      difficulty, glyph == 24 ? 13 : glyph - 14);
+    else
+        std::snprintf(name, sizeof(name), "pz_list_t_%c_compact_whole_%d", "bnhal"[difficulty],
+                      glyph - first_tier_glyph);
+    return true;
+}
+
+bool placement(bool compact, int tenths, Placement& out, int tier) noexcept {
     if (tenths < 10 || tenths > 129) return false;
 
     const int whole_glyph = tenths / 10;
     const auto whole_width = detail::whole_widths[int(compact)][whole_glyph - 1];
+    if (tier >= 0) {
+        constexpr int letter_widths[]{22, 22, 22, 22, 22, 34, 22, 33, 22, 34};
+        constexpr int gap = 2;
+        const int x = (window_width - whole_width - gap - letter_widths[tier]) / 2 - 7;
+        out = {{{whole_glyph, x, 0}, {24, 0, 0},
+                {first_tier_glyph + tier, x + whole_width + gap, compact ? 0 : 9}}};
+        return true;
+    }
     // Approved B84 study(..., mode=2) from list_ux_layout.hpp in
     // 09_outputs/research_v1_playlister51_20261001/candidate/source/src/.
     // Center the native whole in the original 60px window at unit scale.

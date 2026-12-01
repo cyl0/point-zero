@@ -19,11 +19,9 @@ constexpr const char* paths[]{
     "diff_frame_b", "diff_frame_n", "diff_frame_h", "diff_frame_a", "diff_frame_l",
     "msel_assistant1a_bg"
 };
-void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 }
 
 struct AssistantRenderer::State {
-    struct Image { alignas(8) std::array<std::byte, 40> args{}; };
     struct Frame {
         std::uintptr_t owner{}, layout{};
         int root{};
@@ -42,11 +40,9 @@ struct AssistantRenderer::State {
     const Catalog& catalog;
     FeatureState& feature;
     CupAfp afp;
-    int (__fastcall* image_info)(void*, std::uint32_t, const char*){};
-    int (__fastcall* arguments)(void*, const void*){};
-    int (__fastcall* bind)(int, const void*, int){};
     int (__fastcall* bitmap)(int, const char*, int){};
-    std::array<Image, 246> images{};
+    static constexpr unsigned tier_begin = 246, state_images = 120;
+    std::array<CupImage, tier_begin + 2 * state_images> images{};
     Frame current;
     Owned owned;
     std::uintptr_t slot{};
@@ -57,11 +53,7 @@ struct AssistantRenderer::State {
     State(const AdapterContext& context, StockBitmap stock)
         : memory(context.memory), catalog(context.catalog), feature(context.state),
           afp(admit_cup_calls(memory, context.modules.afp, context.modules.utils)), bitmap(stock) {
-        image_info = reinterpret_cast<decltype(image_info)>(resolve_export(memory, context.modules.utils, 71));
-        arguments = reinterpret_cast<decltype(arguments)>(resolve_export(memory, context.modules.utils, 77));
-        bind = reinterpret_cast<decltype(bind)>(resolve_export(memory, context.modules.afp, 137));
-        require(afp.valid && afp.path_relative && afp.relative && afp.package && afp.property &&
-                image_info && arguments && bind && bitmap, "Assistant AFP calls unavailable");
+        if (!bitmap) throw std::runtime_error("Assistant AFP calls unavailable");
     }
     bool same_thread() const noexcept { return thread && thread == GetCurrentThreadId(); }
     bool live_package() const noexcept {
@@ -82,9 +74,13 @@ struct AssistantRenderer::State {
             if (i < 240) std::snprintf(resource, sizeof(resource), "pz34_as_%c_%03u",
                                       i < 120 ? 'u' : 's', 10 + i % 120);
             else if (i < 245) std::snprintf(resource, sizeof(resource), "pz34_as_frame_%c", letters[i - 240]);
-            else std::snprintf(resource, sizeof(resource), "pz34_as_bg");
-            alignas(8) std::array<std::byte, 64> info{};
-            if (image_info(info.data(), package, resource) || arguments(images[i].args.data(), info.data())) return false;
+            else if (i == 245) std::snprintf(resource, sizeof(resource), "pz34_as_bg");
+            else {
+                const unsigned value = i - tier_begin;
+                std::snprintf(resource, sizeof(resource), "pz34_tas_%c_%u_%u",
+                              value < state_images ? 'u' : 's', 1 + value % state_images / 10, value % 10);
+            }
+            if (!afp.load_image(package, resource, images[i])) return false;
         }
         return live_package();
     }
@@ -144,7 +140,7 @@ struct AssistantRenderer::State {
     bool extend_shared() {
         for (unsigned i = 0; i < 6; ++i) if (!(owned.shared & (1U << i))) {
             owned.shared |= 1U << i;
-            if (bind(current.nodes[5 + i], images[240 + i].args.data(), 0) ||
+            if (afp.bind_image(current.nodes[5 + i], images[240 + i].args.data(), 0) ||
                 afp.property(current.nodes[5 + i], 0x101E, 1) < 0) return false;
         }
         return true;
@@ -195,15 +191,16 @@ struct AssistantRenderer::State {
         std::memcpy(name.data(), draw.texture, name.size());
         const auto row = catalog.find({draw.song, draw.style, draw.difficulty});
         if (!feature.view().enabled() || current.failed || !row || !row->assigned ||
-            row->native_level != draw.native_level || row->effective_tenths < 10 ||
-            row->effective_tenths > 129 || !live_package()) {
+            row->native_level != draw.native_level || !live_package()) {
             owned.numbers &= ~(1U << index);
             return false;
         }
-        const auto image = static_cast<unsigned>((draw.selected ? 120 : 0) + row->effective_tenths - 10);
+        const unsigned offset = draw.selected ? state_images : 0;
+        const auto image = offset + (row->tier < 0 ? static_cast<unsigned>(row->effective_tenths - 10)
+            : tier_begin + static_cast<unsigned>((row->native_level - 1) * 10 + row->tier));
         owned.numbers |= 1U << index;
         const int mc = current.nodes[index];
-        if (bind(mc, images[image].args.data(), 0) || afp.property(mc, 0x101E, 1) < 0 ||
+        if (afp.bind_image(mc, images[image].args.data(), 0) || afp.property(mc, 0x101E, 1) < 0 ||
             !feature.view().enabled()) {
             owned.numbers &= ~(1U << index);
             current.failed = true;

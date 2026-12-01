@@ -1,5 +1,6 @@
 #include "build_bindings.hpp"
 #include "list.hpp"
+#include "chart_badge.hpp"
 
 #include <windows.h>
 #include <cstdio>
@@ -83,13 +84,9 @@ bool ListRenderer::preload_impl(std::uintptr_t slot) {
         name[family.size()] != '\0' || !read_field(memory_, slot, 0x514, package_) ||
         (package_ & 0x78000000U) != 0x30000000U || !live()) return false;
     for (int difficulty = 0; difficulty < 5; ++difficulty) for (int compact = 0; compact < 2; ++compact) {
-        for (int glyph = 1; glyph < 25; ++glyph) {
-            if (glyph == 13) continue; // The old stock point is not used by B84.
+        for (int glyph = 1; glyph < list_art::glyph_count; ++glyph) {
             char resource[48]{};
-            if (glyph <= 12) std::snprintf(resource, sizeof(resource), "lab_lg_%d_%02d%s",
-                                         difficulty, glyph, compact ? "s" : "");
-            else std::snprintf(resource, sizeof(resource), compact ? "pz_lfc_%d_%d" : "pz_lf_%d_%d",
-                               difficulty, glyph == 24 ? 13 : glyph - 14);
+            if (!list_art::glyph_name(difficulty, compact != 0, glyph, resource)) continue;
             if (!image(images_[difficulty][compact][glyph], resource)) return false;
         }
     }
@@ -202,11 +199,15 @@ bool ListRenderer::draw_impl(const ListDraw& request, std::uintptr_t& result) {
     } else {
         ListChart chart;
         if (!read_list_chart(memory_, game_, catalog_, calls_.chart, request.owner, ret, request.name, chart) ||
-            !chart.chart || !chart.chart->assigned ||
-            !list_art::placement(chart.compact, chart.chart->effective_tenths, placement)) return false;
-        for (int i = 0; i < 3; ++i)
-            images[i] = &images_[chart.chart->key.difficulty][int(chart.compact)][placement[i].glyph];
+            !chart.chart->assigned || !list_art::placement(chart.compact, badge_reference(*chart.chart),
+                                                          placement, chart.chart->tier)) return false;
         count = 3;
+        if (chart.chart->tier >= 0) {
+            placement[1] = placement[2]; // The list submits only visible sprites.
+            count = 2;
+        }
+        for (int i = 0; i < count; ++i)
+            images[i] = &images_[chart.chart->key.difficulty][int(chart.compact)][placement[i].glyph];
     }
     if (!state_.view().enabled()) return false;
     if (!ready_ || !live()) { fault(); return false; }

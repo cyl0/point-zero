@@ -1,4 +1,5 @@
 #include "category_accessors.hpp"
+#include "category_bank.hpp"
 #include "inline_patch.hpp"
 
 #include <windows.h>
@@ -40,17 +41,15 @@ struct CategoryAccessors::State {
     static std::atomic<bool> reserved;
     static std::atomic<State*> live;
     const std::uintptr_t style;
-    std::vector<int> ids;
-    std::vector<CategoryAccessBinding> bindings;
+    std::array<int, CategoryBank::per_style> ids{};
+    std::array<CategoryAccessBinding, 2 * CategoryBank::per_style> bindings{};
     std::array<std::unique_ptr<detail::InlinePatch>, count> patches;
     std::atomic<Phase> phase{Phase::disabled};
     DWORD thread{};
     std::uintptr_t manager{};
     bool retained{};
 
-    State(MemoryView m, const CategoryAccessorSites& sites, std::span<const int> selected)
-        : style(sites.style.address), ids(selected.begin(), selected.end()),
-          bindings(2 * ids.size()) {
+    State(MemoryView m, const CategoryAccessorSites& sites) : style(sites.style.address) {
         const std::array destinations{
             reinterpret_cast<std::uintptr_t>(&lookup), reinterpret_cast<std::uintptr_t>(&active),
             reinterpret_cast<std::uintptr_t>(&clear), reinterpret_cast<std::uintptr_t>(&rival),
@@ -148,14 +147,11 @@ struct CategoryAccessors::State {
 std::atomic<bool> CategoryAccessors::State::reserved{};
 std::atomic<CategoryAccessors::State*> CategoryAccessors::State::live{};
 
-CategoryAccessors::CategoryAccessors(MemoryView memory, const CategoryAccessorSites& sites, std::span<const int> ids) {
+CategoryAccessors::CategoryAccessors(MemoryView memory, const CategoryAccessorSites& sites) {
     bool available{};
     require(State::reserved.compare_exchange_strong(available, true), "category accessor process slot already reserved");
     try {
-        require(memory.read && memory.query && !ids.empty() && ids.size() <= 144,
-                "category accessor memory or IDs missing/excessive");
-        for (std::size_t i = 0; i < ids.size(); ++i)
-            require(ids[i] >= 230 && (!i || ids[i - 1] < ids[i]), "category accessor ID/order invalid");
+        require(memory.read && memory.query, "category accessor memory missing");
         std::array<const CategoryAccessorSite*, count + 1> all{};
         for (unsigned i = 0; i < count; ++i) all[i] = &sites.entries[i];
         all.back() = &sites.style;
@@ -169,7 +165,7 @@ CategoryAccessors::CategoryAccessors(MemoryView memory, const CategoryAccessorSi
                         "category accessor sites overlap");
             }
         }
-        state_ = new State(memory, sites, ids);
+        state_ = new State(memory, sites);
     } catch (...) { State::reserved.store(false, std::memory_order_release); throw; }
 }
 CategoryAccessors::~CategoryAccessors() noexcept {
@@ -206,12 +202,11 @@ bool CategoryAccessors::bind(std::uintptr_t manager, std::span<const CategoryAcc
     self.manager = manager;
     return true;
 }
-int CategoryAccessors::definition_index(std::uintptr_t manager, int id) noexcept {
+const CategoryDefinition* CategoryAccessors::definition(std::uintptr_t manager, int id) noexcept {
     const auto* self = State::live.load(std::memory_order_acquire);
-    if (!self || !self->available(manager)) return -1;
-    const auto i = self->index(id);
-    return i < self->ids.size() && (self->bindings[i].category || self->bindings[self->ids.size() + i].category)
-        ? static_cast<int>(i) : -1;
+    if (!self) return nullptr;
+    const auto* binding = self->find(manager, self->index(id), 3);
+    return binding ? binding->definition : nullptr;
 }
 bool CategoryAccessors::intact() const noexcept { return state_->intact(); }
 } // namespace point_zero::native

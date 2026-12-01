@@ -1,8 +1,21 @@
 # POINT ZERO
 
-Adds custom **1.0–12.9 difficulty ratings** and decimal LEVEL folders to IIDX!
+Adds custom **1.0–12.9 difficulty ratings** and **letter tiers** to IIDX song badges and LEVEL folders.
 
 Includes 10,000+ custom ratings modelled from e-amusement data across SP and DP, plus community tables like CPI, IRT, SNJ and ereter.
+
+Enable a tier file with `rating-file-sp` or `rating-file-dp` in `point-zero.conf`. To keep badges and LEVEL subfolders on that file’s scale, set the matching `scale-reference-sp` or `scale-reference-dp` to the same path. Step Up covers SP and DP. The SP☆12 normal-clear and hard-clear tables cover SP. Charts missing from the selected tier file show their stock level and stay in LEVEL ALL.
+
+A tier file lists the letters it uses, easiest first within each stock level. Chart keys are the same as in numeric packs. For example, this rates V SPA as C and V DPA as A.
+
+```json
+{
+  "format": "iidx-tier-ratings",
+  "version": 1,
+  "scale": { "tiers": ["D", "C", "B", "A"] },
+  "songs": { "5021": { "SPA": "C", "DPA": "A" } }
+}
+```
 
 ## Install
 

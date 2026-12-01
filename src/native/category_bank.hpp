@@ -1,7 +1,7 @@
 #pragma once
 
 #include "category_badges.hpp"
-#include "category_metadata.hpp"
+#include "category_storage.hpp"
 #include "category_summary.hpp"
 #include "level_membership.hpp"
 
@@ -24,10 +24,8 @@ public:
     int part(int id) const noexcept;
     int id(int level, int part) const noexcept;
     // Allocates only the bank table; slots/membership wait until build and are
-    // sized from the captured population. Calls no game code. definitions has the
-    // exact144 ascending IDs with locked difficulty and retained art strings.
-    CategoryBank(MemoryView, CategoryNativeCalls, CategoryBankCalls, CategoryBadgeCalls,
-                 std::span<const CategoryMetadataEntry> definitions);
+    // sized from the captured population. Calls no game code.
+    CategoryBank(MemoryView, CategoryNativeCalls, CategoryBankCalls, CategoryBadgeCalls);
     ~CategoryBank() noexcept; // Never invokes a native destructor automatically.
     CategoryBank(const CategoryBank&) = delete;
     CategoryBank& operator=(const CategoryBank&) = delete;

@@ -18,9 +18,10 @@ struct RegisteredChart {
 struct CatalogRow {
     ratings::Key key;
     int native_level{};
-    int effective_tenths{};
+    int effective_tenths{}; // For a tier, stock level * 10 + rank in the selected scale.
     // Distinguishes explicit 12.0 from native 12 even when both have 120 tenths.
     bool assigned{};
+    int tier{-1}; // Index in ratings::tier_labels for the displayed letter.
 };
 
 class Catalog {

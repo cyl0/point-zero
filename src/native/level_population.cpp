@@ -97,7 +97,7 @@ bool LevelPopulation::collect() noexcept {
             const bool assigned = bound && bound->native_level == raw && bound->assigned;
             const int tenths = assigned ? bound->effective_tenths : 10 * raw;
             if (tenths < 10 || tenths > 129) return false;
-            charts_[count_++] = {n.music, key, raw, tenths, assigned};
+            charts_[count_++] = {n.music, key, raw, tenths, assigned, assigned ? bound->tier : -1};
         }
         if (visible != src.count) return false;
     }

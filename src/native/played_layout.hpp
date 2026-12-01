@@ -24,7 +24,8 @@ struct Plan {
 
 // Immutable, process-lifetime table of exactly the required private-package
 // images. The renderer must preflight their names/extents before publication.
-inline constexpr std::size_t image_count = 244;
+inline constexpr std::size_t numeric_image_count = 244;
+inline constexpr std::size_t image_count = numeric_image_count + 11 * 10;
 std::span<const Image> images() noexcept;
 
 // Difficulty 0..4 = Beginner/Normal/Hyper/Another/
@@ -37,7 +38,9 @@ std::span<const Image> images() noexcept;
 // Allocation-free; identity, availability, BATTLE policy and native admission
 // belong to the caller. Step Up uses its separate glowing family and optical
 // cell; its inherited native confirmation animation is not changed here.
-Plan make(Surface surface, int difficulty, int tenths) noexcept;
+// Ranked rows pass the native level in the whole field and their artwork index
+// separately. The invisible point retains its native child for later reuse.
+Plan make(Surface surface, int difficulty, int tenths, int tier = -1) noexcept;
 
 struct ResultPlate {
     int depth{}, shape{};

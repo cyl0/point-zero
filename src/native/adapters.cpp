@@ -1,7 +1,6 @@
 #include "adapters.hpp"
 #include "browsing.hpp"
 #include "folder_art_contract.hpp"
-#include "folder_definitions.hpp"
 #include "guide.hpp"
 #include "surfaces.hpp"
 
@@ -36,7 +35,7 @@ public:
             folder_calls_ = admit_folder_art_calls(context_.memory, context_.modules.utils);
             folder_ = std::make_unique<FolderArtwork>(context_, folder_calls_);
             require(folder_->before_load(), "private folder image names already present or unavailable");
-            browsing_.prepare(folder_definitions());
+            browsing_.prepare();
             browsing_prepared_ = true;
         } catch (const std::exception& error) {
             browsing_.retire_callbacks();

@@ -23,12 +23,15 @@ using Doc = rapidjson::Document;
 using Alloc = Doc::AllocatorType;
 constexpr std::string_view codes[]{"SPB", "SPN", "SPH", "SPA", "SPL",
                                    "", "DPN", "DPH", "DPA", "DPL"};
+constexpr std::string_view json_reader = "ratings-json", numeric_adapter = "json-v2",
+                           tier_adapter = "json-tier-v1";
 
-struct Value { double number; std::string entry; };
+struct Value { double number; std::string entry; int tier{-1}; };
 struct Source {
     SourceInfo info;
     std::string bytes;
     std::optional<double> lower, upper;
+    std::vector<int> tiers;
     std::map<Key, Value> ratings;
 };
 
@@ -124,22 +127,43 @@ bool valid_key(Key key) {
            key.difficulty >= 0 && key.difficulty <= 4 &&
            !(key.style == 1 && key.difficulty == 0);
 }
-void put(Source& s, Key key, double value, std::string entry) {
-    // Both adapters admit finite numbers before calling this shared merge.
+void put(Source& s, Key key, Value value) {
     if (!valid_key(key)) throw std::runtime_error("invalid chart");
-    const auto [it, inserted] = s.ratings.emplace(key, Value{value, std::move(entry)});
-    if (!inserted && it->second.number != value)
+    const auto [it, inserted] = s.ratings.try_emplace(key, std::move(value));
+    if (!inserted && (it->second.number != value.number || it->second.tier != value.tier))
         throw std::runtime_error("conflicting assignments for chart " + std::to_string(key.song));
+}
+std::vector<int> parse_tiers(const J& labels) {
+    if (!labels.IsArray() || labels.Empty() || labels.Size() > tier_labels.size())
+        throw std::runtime_error("expected a nonempty array of up to ten tiers");
+    std::vector<int> tiers;
+    tiers.reserve(labels.Size());
+    for (const auto& label : labels.GetArray()) {
+        const auto name = text_view(label);
+        const auto it = std::find(tier_labels.begin(), tier_labels.end(), name);
+        if (it == tier_labels.end()) throw std::runtime_error("unknown tier label: " + std::string(name));
+        const int artwork = static_cast<int>(it - tier_labels.begin());
+        if (std::find(tiers.begin(), tiers.end(), artwork) != tiers.end())
+            throw std::runtime_error("duplicate tier label: " + text(label));
+        tiers.push_back(artwork);
+    }
+    return tiers;
 }
 void parse_json(Source& s) {
     const auto d = json(without_bom(s.bytes));
     object(d);
-    if (text(field(d, "format")) != "iidx-decimal-ratings" ||
-        integer(field(d, "version")) != 2)
+    const auto format = text_view(field(d, "format"));
+    const int version = integer(field(d, "version"));
+    const bool tier_format = format == "iidx-tier-ratings" && version == 1;
+    if (!tier_format && !(format == "iidx-decimal-ratings" && version == 2))
         throw std::runtime_error("unsupported ratings format/version");
     if (d.HasMember("id") && d["id"].IsString()) s.info.id = text(d["id"]);
     if (d.HasMember("revision") && d["revision"].IsString()) s.info.revision = text(d["revision"]);
-    if (d.HasMember("scale")) {
+    if (tier_format) {
+        const auto& scale = field(d, "scale");
+        object(scale);
+        s.tiers = parse_tiers(field(scale, "tiers"));
+    } else if (d.HasMember("scale")) {
         const auto& scale = d["scale"];
         object(scale);
         if (scale.HasMember("type") && text(scale["type"]) != "numeric")
@@ -153,6 +177,7 @@ void parse_json(Source& s) {
                 throw std::runtime_error("invalid censoring endpoints");
         }
     }
+    s.info.adapter = tier_format ? tier_adapter : numeric_adapter;
     const auto& songs = field(d, "songs");
     if (!songs.IsObject()) throw std::runtime_error("expected object");
     std::vector<int> song_ids;
@@ -171,8 +196,18 @@ void parse_json(Source& s) {
             const auto bit = 1u << mapped;
             if (seen & bit) throw std::runtime_error("duplicate field: " + std::string(name));
             seen |= bit;
-            put(s, {id, mapped / 5, mapped % 5}, number(row->value),
-                "songs/" + std::to_string(id) + "/" + std::string(name));
+            Value value{0, "songs/" + std::to_string(id) + "/" + std::string(name)};
+            if (tier_format) {
+                const auto label = text_view(row->value);
+                const auto rank = std::find_if(s.tiers.begin(), s.tiers.end(),
+                    [&](int artwork) { return tier_labels[artwork] == label; });
+                if (rank == s.tiers.end())
+                    throw std::runtime_error(value.entry + ": undeclared tier " + std::string(label));
+                value.tier = static_cast<int>(rank - s.tiers.begin());
+            } else {
+                value.number = number(row->value);
+            }
+            put(s, {id, mapped / 5, mapped % 5}, std::move(value));
         }
     }
     std::sort(song_ids.begin(), song_ids.end());
@@ -242,7 +277,7 @@ void parse_playlist(Source& s) {
             if (diff == std::end(difficulties)) throw std::runtime_error("unknown playlist difficulty");
             put(s, {song(yaml_scalar(row[0], "entry id")), style == "DP",
                     static_cast<int>(diff - std::begin(difficulties))},
-                *value, "folder/" + std::to_string(folder) + "/" + name);
+                {*value, "folder/" + std::to_string(folder) + "/" + name});
         }
     }
 }
@@ -266,6 +301,32 @@ bool suitable(const Source& s, int style) {
     return anchors >= affine::minimum_anchors && low < high;
 }
 using Lists = std::array<std::vector<int>, 2>;
+using SourceIndices = std::map<fs::path, int, PathLess>;
+int select_reference(const Config& config, int style, const std::vector<int>& list,
+                     const std::vector<Source>& sources, const SourceIndices& indices) {
+    const auto& reference = config.reference[style];
+    const bool automatic = reference == "last";
+    const bool has_tier_pack = std::any_of(list.begin(), list.end(), [&](int i) {
+        const auto& source = sources[i];
+        return !source.tiers.empty() && (!automatic || has_style(source, style));
+    });
+    // A tier pack makes the reference choose the display scale even in raw mode.
+    // Numeric-only lists retain their raw bypass and automatic affine anchor rules.
+    if (!has_tier_pack && config.adaptation[style] == Adaptation::none) return -1;
+    if (automatic) {
+        for (auto it = list.rbegin(); it != list.rend(); ++it) {
+            const auto& s = sources[*it];
+            if (has_tier_pack ? has_style(s, style) : suitable(s, style)) return *it;
+        }
+        return -1;
+    }
+    const auto path = fs::path(std::u8string(reference.begin(), reference.end())).lexically_normal();
+    const auto found = indices.find(path);
+    if (found == indices.end() || std::find(list.begin(), list.end(), found->second) == list.end() ||
+        !has_style(sources[found->second], style))
+        throw std::runtime_error("reference must be a listed source providing its style");
+    return found->second;
+}
 std::string fingerprint(const Config& c, const std::vector<Source>& sources, const Lists& lists) {
     Doc d(rapidjson::kObjectType);
     auto& a = d.GetAllocator();
@@ -274,8 +335,7 @@ std::string fingerprint(const Config& c, const std::vector<Source>& sources, con
     for (int style = 0; style < 2; ++style) {
         J row(rapidjson::kObjectType), files(rapidjson::kArrayType);
         row.AddMember("adaptation", string(c.adaptation[style] == Adaptation::none ? "none" : "affine", a), a);
-        if (c.adaptation[style] == Adaptation::affine)
-            row.AddMember("reference", string(c.reference[style], a), a);
+        row.AddMember("reference", string(c.reference[style], a), a);
         for (int i : lists[style]) {
             const auto& s = sources[i].info;
             J file(rapidjson::kArrayType);
@@ -291,6 +351,13 @@ std::string fingerprint(const Config& c, const std::vector<Source>& sources, con
 }
 J payload(const Snapshot& snapshot, Alloc& a) {
     J d(rapidjson::kObjectType);
+    J tiers(rapidjson::kArrayType);
+    for (const auto& style : snapshot.tiers) {
+        J labels(rapidjson::kArrayType);
+        for (int index : style) labels.PushBack(string(tier_labels.at(index), a), a);
+        tiers.PushBack(labels, a);
+    }
+    d.AddMember("tiers", tiers, a);
     J sources(rapidjson::kArrayType), transforms(rapidjson::kArrayType), rows(rapidjson::kArrayType);
     sources.Reserve(static_cast<rapidjson::SizeType>(snapshot.sources.size()), a);
     transforms.Reserve(static_cast<rapidjson::SizeType>(snapshot.transforms.size()), a);
@@ -316,9 +383,10 @@ J payload(const Snapshot& snapshot, Alloc& a) {
     }
     for (const auto& row : snapshot.assignments) {
         J r(rapidjson::kArrayType);
-        r.PushBack(row.key.song, a).PushBack(row.key.style, a).PushBack(row.key.difficulty, a)
-            .PushBack(row.supplied, a).PushBack(row.adapted, a).PushBack(row.source, a)
-            .PushBack(string(row.entry, a), a);
+        r.PushBack(row.key.song, a).PushBack(row.key.style, a).PushBack(row.key.difficulty, a);
+        if (row.tier < 0) r.PushBack(row.supplied, a).PushBack(row.adapted, a);
+        else r.PushBack(row.tier, a);
+        r.PushBack(row.source, a).PushBack(string(row.entry, a), a);
         rows.PushBack(r, a);
     }
     d.AddMember("sources", sources, a).AddMember("transforms", transforms, a).AddMember("rows", rows, a);
@@ -338,57 +406,89 @@ bool restore_cache(Snapshot& out, const Lists& lists, std::string_view bytes) {
         const auto& sources = field(p, "sources");
         const auto& transforms = field(p, "transforms");
         const auto& rows = field(p, "rows");
+        const auto& tiers = field(p, "tiers");
         if (!sources.IsArray() || sources.Size() != out.sources.size() ||
             !transforms.IsArray() || transforms.Size() != lists[0].size() + lists[1].size() ||
-            !rows.IsArray())
+            !rows.IsArray() || !tiers.IsArray() || tiers.Size() != 2)
             return false;
+        std::array<std::vector<int>, 2> restored_tiers;
+        for (unsigned style = 0; style < restored_tiers.size(); ++style) {
+            const auto& labels = tiers[style];
+            if (!labels.IsArray()) return false;
+            if (!labels.Empty()) restored_tiers[style] = parse_tiers(labels);
+        }
         auto metadata = out.sources;
         for (rapidjson::SizeType i = 0; i < sources.Size(); ++i) {
             const auto& s = sources[i];
             object(s);
-            if (text(field(s, "path")) != utf8(metadata[i].path) ||
-                text(field(s, "sha256")) != metadata[i].sha256 ||
-                text(field(s, "adapter")) != metadata[i].adapter)
+            const auto adapter = text_view(field(s, "adapter"));
+            if (text_view(field(s, "path")) != utf8(metadata[i].path) ||
+                text_view(field(s, "sha256")) != metadata[i].sha256)
                 return false;
+            if (metadata[i].adapter == json_reader) {
+                if (adapter != numeric_adapter && adapter != tier_adapter) return false;
+                metadata[i].adapter = adapter;
+            } else if (adapter != metadata[i].adapter) return false;
             metadata[i].id = text(field(s, "id"));
             metadata[i].revision = text(field(s, "revision"));
         }
         std::vector<Transform> restored_transforms;
         restored_transforms.reserve(transforms.Size());
+        std::array<int, 2> references{-1, -1};
         rapidjson::SizeType ti{};
-        for (int style = 0; style < 2; ++style) for (int source : lists[style]) {
-            const auto& row = transforms[ti++];
-            object(row);
-            Transform t;
-            t.style = integer(field(row, "style"));
-            t.source = integer(field(row, "source"));
-            t.reference = integer(field(row, "reference"));
-            if (t.style != style || t.source != source ||
-                (t.reference != -1 &&
-                 std::find(lists[style].begin(), lists[style].end(), t.reference) == lists[style].end()))
-                return false;
-            t.fit.a = number(field(row, "a")); t.fit.b = number(field(row, "b"));
-            t.fit.reason = text(field(row, "reason"));
-            t.fit.overlap = count(field(row, "overlap"));
-            t.fit.iterations = integer(field(row, "iterations"));
-            t.censored_pairs = count(field(row, "censored_pairs"));
-            if (!(t.fit.a > 0) || t.fit.iterations < 0 || t.fit.iterations > 20 || t.fit.reason.empty())
-                return false;
-            restored_transforms.push_back(std::move(t));
+        for (int style = 0; style < 2; ++style) {
+            const auto& list = lists[style];
+            const int reference = list.empty() ? -1 : integer(field(transforms[ti], "reference"));
+            if (reference != -1 && std::find(list.begin(), list.end(), reference) == list.end()) return false;
+            const bool tier_reference = reference >= 0 && metadata[reference].adapter == tier_adapter;
+            if (tier_reference != !restored_tiers[style].empty()) return false;
+            references[style] = reference;
+            for (int source : list) {
+                const auto& row = transforms[ti++];
+                object(row);
+                Transform t;
+                t.style = integer(field(row, "style"));
+                t.source = integer(field(row, "source"));
+                t.reference = integer(field(row, "reference"));
+                if (t.style != style || t.source != source || t.reference != reference) return false;
+                t.fit.a = number(field(row, "a")); t.fit.b = number(field(row, "b"));
+                t.fit.reason = text(field(row, "reason"));
+                t.fit.overlap = count(field(row, "overlap"));
+                t.fit.iterations = integer(field(row, "iterations"));
+                t.censored_pairs = count(field(row, "censored_pairs"));
+                if (!(t.fit.a > 0) || t.fit.iterations < 0 || t.fit.iterations > 20 || t.fit.reason.empty())
+                    return false;
+                restored_transforms.push_back(std::move(t));
+            }
         }
         std::vector<Assignment> restored_rows;
         restored_rows.reserve(rows.Size());
         for (const auto& row : rows.GetArray()) {
-            if (!row.IsArray() || row.Size() != 7) return false;
-            Assignment r{{integer(row[0]), integer(row[1]), integer(row[2])},
-                         number(row[3]), number(row[4]), 0, integer(row[5]), text(row[6])};
-            if (!valid_key(r.key) ||
-                (!restored_rows.empty() && !(restored_rows.back().key < r.key)) ||
-                std::find(lists[r.key.style].begin(), lists[r.key.style].end(), r.source) == lists[r.key.style].end())
+            if (!row.IsArray() || row.Size() < 3) return false;
+            Assignment r;
+            r.key = {integer(row[0]), integer(row[1]), integer(row[2])};
+            if (!valid_key(r.key) || (!restored_rows.empty() && !(restored_rows.back().key < r.key)))
                 return false;
-            r.tenths = normalize(r.adapted);
+            const int style = r.key.style;
+            const bool numeric = restored_tiers[style].empty();
+            const unsigned source_column = numeric ? 5 : 4;
+            if (row.Size() != source_column + 2) return false;
+            r.source = integer(row[source_column]);
+            if (numeric) {
+                if (std::find(lists[style].begin(), lists[style].end(), r.source) == lists[style].end() ||
+                    metadata[r.source].adapter == tier_adapter) return false;
+                r.supplied = number(row[3]);
+                r.adapted = number(row[4]);
+                r.tenths = normalize(r.adapted);
+            } else {
+                if (r.source != references[style]) return false;
+                r.tier = integer(row[3]);
+                if (r.tier < 0 || static_cast<std::size_t>(r.tier) >= restored_tiers[style].size()) return false;
+            }
+            r.entry = text(row[source_column + 1]);
             restored_rows.push_back(std::move(r));
         }
+        out.tiers = std::move(restored_tiers);
         out.sources = std::move(metadata);
         out.transforms = std::move(restored_transforms);
         out.assignments = std::move(restored_rows);
@@ -465,7 +565,7 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
     sources.reserve(result.config.files[0].size() + result.config.files[1].size());
     Lists lists;
     for (int style = 0; style < 2; ++style) lists[style].reserve(result.config.files[style].size());
-    std::map<fs::path, int, PathLess> indices;
+    SourceIndices indices;
     for (int style = 0; style < 2; ++style) for (const auto& path : result.config.files[style]) {
         auto existing = indices.find(path);
         int index;
@@ -478,7 +578,7 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
             s.info.sha256 = sha256(s.bytes);
             auto extension = utf8(path.extension());
             for (auto& c : extension) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-            if (extension == ".json") s.info.adapter = "json-v2";
+            if (extension == ".json") s.info.adapter = json_reader;
             else if (extension == ".yml" || extension == ".yaml") s.info.adapter = "playlist-yaml";
             else throw std::runtime_error("unsupported rating file extension: " + utf8(path));
             sources.push_back(std::move(s));
@@ -492,7 +592,7 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
     if (restore_cache(result, lists, optional_cache)) return result;
     for (auto& s : sources) {
         try {
-            if (s.info.adapter == "json-v2") parse_json(s);
+            if (s.info.adapter == json_reader) parse_json(s);
             else parse_playlist(s);
         } catch (const std::exception& e) {
             throw std::runtime_error(utf8(s.info.path) + ": " + e.what());
@@ -503,25 +603,22 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
     std::map<Key, Assignment> merged;
     result.transforms.reserve(lists[0].size() + lists[1].size());
     for (int style = 0; style < 2; ++style) {
-        int reference = -1;
-        if (result.config.adaptation[style] == Adaptation::affine) {
-            if (result.config.reference[style] == "last") {
-                for (auto i = lists[style].rbegin(); i != lists[style].rend(); ++i)
-                    if (suitable(sources[*i], style)) { reference = *i; break; }
-            } else {
-                const auto path = fs::path(std::u8string(result.config.reference[style].begin(),
-                                                        result.config.reference[style].end())).lexically_normal();
-                const auto found = indices.find(path);
-                if (found != indices.end() &&
-                    std::find(lists[style].begin(), lists[style].end(), found->second) != lists[style].end() &&
-                    has_style(sources[found->second], style))
-                    reference = found->second;
-                if (reference < 0) throw std::runtime_error("reference must be a listed source providing its style");
-            }
-        }
+        const int reference = select_reference(result.config, style, lists[style], sources, indices);
+        if (reference >= 0) result.tiers[style] = sources[reference].tiers;
         for (int i : lists[style]) {
             Transform t;
             t.style = style; t.source = i; t.reference = reference;
+            if (!result.tiers[style].empty() || !sources[i].tiers.empty()) {
+                t.fit.reason = "ignored_source";
+                if (i == reference) {
+                    t.fit.reason = "reference";
+                    for (const auto& [key, value] : sources[i].ratings)
+                        if (key.style == style)
+                            merged[key] = {key, 0, 0, 0, i, value.entry, value.tier};
+                }
+                result.transforms.push_back(std::move(t));
+                continue;
+            }
             t.fit.reason = result.config.adaptation[style] == Adaptation::none ? "disabled"
                          : i == reference ? "reference" : "no_reference";
             if (result.config.adaptation[style] == Adaptation::affine && reference >= 0 && i != reference) {

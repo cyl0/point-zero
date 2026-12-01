@@ -7,6 +7,8 @@
 namespace point_zero::native {
 // The selected native adapter admits these AFP exports and their used property
 // branches before construction. No export lookup, loading or version policy here.
+struct CupImage { alignas(8) std::array<std::byte, 40> args{}; };
+
 struct CupAfp {
     int (__fastcall* valid)(int, std::uint32_t){};
     int (__fastcall* path)(std::uint32_t, const char*){};
@@ -17,6 +19,13 @@ struct CupAfp {
     int (__fastcall* control)(int, std::uint32_t, ...){};
     int (__fastcall* path_relative)(std::uint32_t, const char*){};
     int (__fastcall* property)(int, std::uint32_t, std::intptr_t){};
+    int (__fastcall* image_info)(void*, std::uint32_t, const char*){};
+    int (__fastcall* arguments)(void*, const void*){};
+    int (__fastcall* bind_image)(int, const void*, int){};
+
+    bool load_image(std::uint32_t package, const char* name, CupImage&) const;
+    int update_part(int child, std::uint32_t wanted, const CupImage* badge, bool changed,
+                    std::uint32_t& attached, int& ink) const;
 };
 
 struct CupNativeCalls {
@@ -35,8 +44,8 @@ public:
     CupRenderer& operator=(const CupRenderer&) = delete;
     CupRenderer(CupRenderer&&) = delete;
     CupRenderer& operator=(CupRenderer&&) = delete;
-    // Supplied slot belongs to the private AssetOwner. Resolves all241 native
-    // components (including dots) before publication, without attaching nodes.
+    // Supplied slot belongs to the private AssetOwner. Resolves native
+    // components and tier images before publication, without attaching nodes.
     // False leaves failure/rollback to the initialization owner.
     bool preload(std::uintptr_t slot) noexcept;
     // NativeSurfaces clears before the native setter, then captures its music
@@ -55,13 +64,14 @@ public:
 private:
     struct Parts {
         std::uint32_t whole[13]{}, fraction[10]{}, point{};
+        std::array<CupImage, 10> tiers{};
     };
     struct Owner {
         std::uintptr_t cup{};
         std::uint32_t stream{}, component{};
         // Full child handles are valid only for this container/part attachment
         // generation; replacement clears them before discovering new children.
-        int mc{}, children[3]{}, inks[3]{}, value{-1}, family{-1};
+        int mc{}, children[3]{}, inks[3]{}, value{-1}, tier{-1}, family{-1};
         std::uint32_t parts[3]{};
         bool restoring{};
     };
@@ -96,6 +106,6 @@ private:
     std::atomic_flag warned_{};
     void fault() noexcept;
     bool restore(Owner&, int, const char*, int, int&, StockBitmap);
-    bool apply(Owner*, int, std::uint32_t, int, int, const char*, int, int&, StockBitmap);
+    bool apply(Owner*, int, std::uint32_t, int, int, int, const char*, int, int&, StockBitmap);
 };
 } // namespace point_zero::native

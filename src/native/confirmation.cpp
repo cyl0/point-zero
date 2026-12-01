@@ -1,5 +1,6 @@
 #include "confirmation.hpp"
-#include "confirmation_metrics.hpp"
+#include "chart_badge.hpp"
+#include "confirmation_layout.hpp"
 
 #include <windows.h>
 #include <cstdio>
@@ -17,7 +18,7 @@ ConfirmationRenderer::ConfirmationRenderer(const AdapterContext& context, CupAfp
                                              ConfirmationNativeCalls calls)
     : memory_(context.memory), catalog_(context.catalog), state_(context.state),
       host_(context.host), afp_(afp), calls_(calls) {
-    if (!afp.valid || !afp.path || !afp.relative || !afp.package || !afp.animation_info ||
+    if (!afp.image_info || !afp.arguments || !afp.bind_image || !afp.valid || !afp.path || !afp.relative || !afp.package || !afp.animation_info ||
         !afp.attach || !afp.control || !afp.path_relative || !afp.property ||
         !calls.style || !calls.logical_count || !calls.sole_player || !calls.raw_mode ||
         !calls.published_music || !calls.published_difficulties || !calls.name_table ||
@@ -68,6 +69,11 @@ bool ConfirmationRenderer::preload_impl(std::uintptr_t slot) {
                 out = &bank.point;
             }
             if (!load(resource, *out)) return false;
+        }
+        for (unsigned tier = 0; tier < bank.tiers.size(); ++tier) {
+            char resource[64]{};
+            std::snprintf(resource, sizeof(resource), "pz34_confirm_t_confirmation_%c_suffix_%u", letters[f], tier);
+            if (!afp_.load_image(package_, resource, bank.tiers[tier])) return false;
         }
     }
     prepared_ = live_package();
@@ -144,8 +150,7 @@ void ConfirmationRenderer::begin_named_impl(std::uintptr_t wrapper, const char* 
     std::int8_t raw{};
     if (!read_field(memory_, binding.music, 0x3EC + 5ULL * binding.style + difficulty, raw) || raw != level) return;
     const auto row = catalog_.find({binding.song, binding.style, difficulty});
-    if (!row || !row->assigned || row->native_level != level ||
-        row->effective_tenths < 10 || row->effective_tenths > 129) return;
+    if (!row || !row->assigned || row->native_level != level) return;
     // Beginner/Leggendaria native table entries alias several levels. Identity
     // comes from the validated tuple, never from parsing the texture name.
     std::uintptr_t expected{};
@@ -202,11 +207,12 @@ bool ConfirmationRenderer::apply(Owner* owner, int mc, const char* name, int mod
         if (!owner) return false;
     }
     const auto row = named_.chart;
-    const int value = row->effective_tenths, palette = row->key.difficulty;
+    const int value = badge_reference(*row), palette = row->key.difficulty, tier = row->tier;
     const auto& bank = bank_[palette];
-    const auto& placement = confirmation_art::families[palette];
     const bool fresh = !owner->mc;
-    const bool changed = fresh || owner->value != value || owner->palette != palette;
+    const bool changed = fresh || owner->value != value || owner->tier != tier || owner->palette != palette;
+    cup_art::Placement placement;
+    if (changed) placement = confirmation_art::placement(palette, value, tier);
     int rc{};
     if (fresh) {
         *owner = {}; owner->owner = current_.binding.owner; owner->stream = current_.stream; owner->mc = mc;
@@ -219,22 +225,12 @@ bool ConfirmationRenderer::apply(Owner* owner, int mc, const char* name, int mod
         if (child <= 0 || afp_.valid(6, child) < 0 ||
             (owner->children[i] && owner->children[i] != child)) { rc = -1; break; }
         owner->children[i] = child;
-        if (owner->parts[i] != wanted[i]) {
-            owner->inks[i] = 0;
-            rc = afp_.attach(child, wanted[i]);
-            if (!rc) rc = afp_.control(child, 0xF04, 0);
-            owner->parts[i] = wanted[i];
-        }
+        const CupImage* badge = i == 1 && tier >= 0 ? &bank.tiers[tier] : nullptr;
+        rc = afp_.update_part(child, wanted[i], badge, changed, owner->parts[i], owner->inks[i]);
         if (!rc && changed) {
-            const int ink = owner->inks[i] ? owner->inks[i] : afp_.path_relative(child, "ink");
-            if (ink <= 0 || afp_.valid(6, ink) < 0) rc = -1;
-            else owner->inks[i] = ink;
-        }
-        if (!rc && changed) {
-            const float scale[]{placement.scale, placement.scale};
-            const float position[]{placement.x[value][i], placement.y};
-            rc = afp_.property(child, 0x1003, reinterpret_cast<std::intptr_t>(scale));
-            if (!rc) rc = afp_.property(child, 0x1000, reinterpret_cast<std::intptr_t>(position));
+            const auto& part = placement[i];
+            rc = afp_.property(child, 0x1003, reinterpret_cast<std::intptr_t>(part.scale.data()));
+            if (!rc) rc = afp_.property(child, 0x1000, reinterpret_cast<std::intptr_t>(part.position.data()));
             if (!rc) rc = afp_.property(child, 0x101E, 0);
         }
     }
@@ -242,7 +238,7 @@ bool ConfirmationRenderer::apply(Owner* owner, int mc, const char* name, int mod
         if (rc) fault();
         return restore(*owner, mc, name, mode, result, stock);
     }
-    owner->value = value; owner->palette = palette;
+    owner->tier = tier; owner->value = value; owner->palette = palette;
     result = 0;
     return true;
 }

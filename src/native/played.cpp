@@ -1,9 +1,9 @@
 #include "build_bindings.hpp"
 #include "played.hpp"
+#include "chart_badge.hpp"
 
 #include <windows.h>
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -11,7 +11,9 @@ namespace point_zero::native {
 namespace {
 constexpr const char* labels[]{"whole", "point", "fraction"};
 constexpr std::array families{PlayedRenderer::family, PlayedRenderer::result_family, PlayedRenderer::stepup_family};
-constexpr std::array<std::size_t, 4> image_boundaries{0, 14, 129, played_art::image_count};
+constexpr std::array<std::size_t, 4> numeric_boundaries{0, 14, 129, played_art::numeric_image_count};
+constexpr std::array<std::size_t, 4> tier_boundaries{0, 10, 60, 110};
+static_assert(played_art::numeric_image_count + tier_boundaries.back() == played_art::image_count);
 
 
 bool same_layout(const played_art::Plan& a, const played_art::Plan& b) noexcept {
@@ -74,11 +76,17 @@ bool PlayedRenderer::preload_impl(std::uintptr_t slot, std::uintptr_t result_slo
     const auto images = played_art::images();
     if (images.size() != images_.size()) return false;
     for (std::size_t package = 0; package < packages_.size(); ++package) {
-        for (auto i = image_boundaries[package]; i < image_boundaries[package + 1]; ++i) {
-            alignas(8) std::array<std::byte, 64> info{};
-            if (calls_.image_info(info.data(), packages_[package], images[i].name)) return false;
-            if (calls_.arguments(images_[i].args.data(), info.data())) return false;
-        }
+        const auto load = [&](std::size_t begin, std::size_t end) {
+            for (auto i = begin; i < end; ++i) {
+                alignas(8) std::array<std::byte, 64> info{};
+                if (calls_.image_info(info.data(), packages_[package], images[i].name) ||
+                    calls_.arguments(images_[i].args.data(), info.data())) return false;
+            }
+            return true;
+        };
+        if (!load(numeric_boundaries[package], numeric_boundaries[package + 1]) ||
+            !load(played_art::numeric_image_count + tier_boundaries[package],
+                  played_art::numeric_image_count + tier_boundaries[package + 1])) return false;
         std::uint64_t info[8]{};
         if (calls_.animation_info(info, packages_[package], "lab_played_slots") ||
             (std::uint32_t(info[3]) & 0x70000000U) != 0x30000000U) return false;
@@ -162,7 +170,7 @@ void PlayedRenderer::capture(const PlayedCapture& capture, PlayedStockBitmap sto
         bool custom = state_.view().enabled() && chart.chart->assigned;
         if (custom && !live()) { fault(); custom = false; }
         const auto plan = played_art::make(chart.surface, chart.chart->key.difficulty,
-                                           chart.chart->effective_tenths);
+                                           badge_reference(*chart.chart), chart.chart->tier);
         plate_.early(chart, plan, custom, stock);
     } __except (EXCEPTION_EXECUTE_HANDLER) { fault(); }
 }
@@ -264,16 +272,9 @@ bool PlayedRenderer::bitmap_impl(int mc, const char* name, int mode, int& result
     if (owner && owner->restoring) return forward();
     bool custom = state_.view().enabled() && current_.chart.chart->assigned;
     if (custom && !live()) { fault(); custom = false; }
-    auto plan = played_art::make(current_.chart.surface, current_.chart.chart->key.difficulty,
-                                 current_.chart.chart->effective_tenths);
+    const auto& row = *current_.chart.chart;
+    auto plan = played_art::make(current_.chart.surface, row.key.difficulty, badge_reference(row), row.tier);
     custom = custom && plan.count == 3;
-    if (custom) {
-        for (const auto& part : plan.parts)
-            if (part.image < 0 || static_cast<std::size_t>(part.image) >= images_.size() ||
-                part.scale != 1.f || !std::isfinite(part.x) || !std::isfinite(part.y)) {
-                fault(); custom = false; break;
-            }
-    }
     if (current_.chart.surface == played_art::Surface::result) {
         if (!plate_.apply(current_, plan, custom, stock)) return forward();
         const auto layout = played_art::select_result_plate(current_.chart.players, current_.chart.sole,

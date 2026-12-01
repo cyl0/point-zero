@@ -14,7 +14,9 @@
 namespace point_zero::ratings {
 
 // Internal C++ interface. Only the separately versioned C interface crosses DLLs.
-inline constexpr std::string_view pipeline_revision = "point-zero-ratings-6";
+inline constexpr std::string_view pipeline_revision = "point-zero-ratings-8";
+inline constexpr std::array<std::string_view, 10> tier_labels{
+    "F", "E", "D", "C", "B", "B+", "A", "A+", "S", "S+"};
 enum class Adaptation { none, affine };
 
 struct Key {
@@ -27,7 +29,7 @@ struct Key {
 struct Config {
     std::array<std::vector<std::filesystem::path>, 2> files;
     std::array<Adaptation, 2> adaptation{Adaptation::affine, Adaptation::affine};
-    std::array<std::string, 2> reference{"last", "last"}; // Used only by affine adaptation.
+    std::array<std::string, 2> reference{"last", "last"};
 };
 
 struct SourceInfo {
@@ -46,6 +48,7 @@ struct Assignment {
     double supplied{}, adapted{};
     int tenths{}, source{};
     std::string entry;
+    int tier{-1}; // Local rank in Snapshot::tiers[key.style]. Numeric rows use tenths.
 };
 
 struct Snapshot {
@@ -57,6 +60,9 @@ struct Snapshot {
     std::string cache_key;
     bool cache_hit{};
     std::size_t files_parsed{};
+    // Maps local ranks (easiest first) to canonical tier_labels artwork indices.
+    // An empty mapping selects numeric display for that style.
+    std::array<std::vector<int>, 2> tiers;
 
     const Assignment* find(Key key) const noexcept;
 };

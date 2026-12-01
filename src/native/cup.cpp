@@ -29,10 +29,40 @@ template<class Owner> void collect_owner(Owner& owner, const CupAfp& afp) {
 }
 } // namespace
 
+bool CupAfp::load_image(std::uint32_t package_id, const char* name, CupImage& image) const {
+    alignas(8) std::array<std::byte, 64> info{};
+    return !image_info(info.data(), package_id, name) && !arguments(image.args.data(), info.data());
+}
+
+int CupAfp::update_part(int child, std::uint32_t wanted, const CupImage* badge, bool changed,
+                        std::uint32_t& attached, int& ink) const {
+    if (badge) {
+        if (!changed) return 0;
+        // The tier image replaces the fraction animation on its unit-origin
+        // child. A later decimal must reattach even when its fraction is 8.
+        attached = 0;
+        ink = 0;
+        return bind_image(child, badge->args.data(), 0);
+    }
+    if (attached != wanted) {
+        ink = 0;
+        int rc = attach(child, wanted);
+        if (!rc) rc = control(child, 0xF04, 0);
+        attached = wanted;
+        if (rc) return rc;
+    }
+    if (changed) {
+        const int handle = ink ? ink : path_relative(child, "ink");
+        if (handle <= 0 || valid(6, handle) < 0) return -1;
+        ink = handle;
+    }
+    return 0;
+}
+
 CupRenderer::CupRenderer(const AdapterContext& context, CupAfp afp, CupNativeCalls calls)
     : memory_(context.memory), catalog_(context.catalog),
       state_(context.state), host_(context.host), afp_(afp), calls_(calls) {
-    if (!afp.valid || !afp.path || !afp.relative || !afp.package ||
+    if (!afp.image_info || !afp.arguments || !afp.bind_image || !afp.valid || !afp.path || !afp.relative || !afp.package ||
         !afp.animation_info || !afp.attach || !afp.control || !afp.path_relative || !afp.property)
         throw std::invalid_argument("incomplete admitted cup AFP calls");
     if (!calls.style || !calls.clock || !calls.rate)
@@ -77,6 +107,12 @@ bool CupRenderer::preload_impl(std::uintptr_t slot) {
             if (afp_.animation_info(info, package_, resource) ||
                 (std::uint32_t(info[3]) & 0x70000000U) != 0x30000000U) return false;
             *out = std::uint32_t(info[3]);
+        }
+        for (unsigned tier = 0; tier < bank.tiers.size(); ++tier) {
+            char resource[64]{};
+            std::snprintf(resource, sizeof(resource), "pz34_primary_t_%s_%c_suffix_%u",
+                          f < 5 ? "plain" : "selected", letter, tier);
+            if (!afp_.load_image(package_, resource, bank.tiers[tier])) return false;
         }
     }
     prepared_ = live_package();
@@ -140,7 +176,7 @@ bool CupRenderer::restore(Owner& owner, int mc, const char* name, int mode,
     else fault();
     return true;
 }
-bool CupRenderer::apply(Owner* owner, int mc, std::uint32_t stream, int family_index, int value,
+bool CupRenderer::apply(Owner* owner, int mc, std::uint32_t stream, int family_index, int value, int tier,
                         const char* name, int mode, int& result, StockBitmap stock) {
     if (!owner) {
         for (auto& candidate : owners_) if (!candidate.mc) { owner = &candidate; break; }
@@ -154,9 +190,9 @@ bool CupRenderer::apply(Owner* owner, int mc, std::uint32_t stream, int family_i
     }
     const auto& bank = bank_[family_index];
     const bool fresh = !owner->mc, replaced = fresh || owner->component != component_;
-    const bool changed = replaced || owner->value != value || owner->family != family_index;
+    const bool changed = replaced || owner->value != value || owner->tier != tier || owner->family != family_index;
     cup_art::Placement placement;
-    if (!cup_art::placement(family_index, value, placement)) { fault(); return false; }
+    if (!cup_art::placement(family_index, value, placement, tier)) { fault(); return false; }
     int rc{};
     if (fresh) { *owner = {}; owner->cup = current_.owner; owner->stream = stream; owner->mc = mc; }
     if (replaced) {
@@ -176,19 +212,8 @@ bool CupRenderer::apply(Owner* owner, int mc, std::uint32_t stream, int family_i
         if (child <= 0 || afp_.valid(6, child) < 0 ||
             (!replaced && owner->children[i] && child != owner->children[i])) { rc = -1; break; }
         owner->children[i] = child;
-        if (owner->parts[i] != wanted[i]) {
-            owner->inks[i] = 0; // The old ink belongs to the replaced part.
-            rc = afp_.attach(child, wanted[i]);
-            if (!rc) rc = afp_.control(child, 0xF04, 0);
-            owner->parts[i] = wanted[i];
-        }
-        // Ink is passive. Check it during presentation changes and retirement,
-        // while settled frames still verify the child association and pose.
-        if (!rc && changed) {
-            const int ink = owner->inks[i] ? owner->inks[i] : afp_.path_relative(child, "ink");
-            if (ink <= 0 || afp_.valid(6, ink) < 0) rc = -1;
-            else owner->inks[i] = ink;
-        }
+        const CupImage* badge = i == 1 && tier >= 0 ? &bank.tiers[tier] : nullptr;
+        rc = afp_.update_part(child, wanted[i], badge, changed, owner->parts[i], owner->inks[i]);
         const auto& position = placement[i];
         if (!rc && changed) {
             rc = afp_.property(child, 0x1003, reinterpret_cast<std::intptr_t>(position.scale.data()));
@@ -203,7 +228,7 @@ bool CupRenderer::apply(Owner* owner, int mc, std::uint32_t stream, int family_i
         return restore(*owner, mc, name, mode, result, stock);
     }
     if (!state_.view().enabled()) return restore(*owner, mc, name, mode, result, stock);
-    owner->value = value;
+    owner->tier = tier; owner->value = value;
     owner->family = family_index;
     result = 0;
     return true;
@@ -245,8 +270,10 @@ bool CupRenderer::bitmap_impl(int mc, const char* name, int mode, int& result, S
     const auto chart = current_.values.charts[difficulty];
     if (!chart || !chart->assigned ||
         std::clamp(animated(chart->native_level, current_.counter, current_.duration), 1, 12) != native_value) return forward();
-    const int value = animated(chart->effective_tenths, current_.counter, current_.duration);
-    return apply(owned, mc, stream, difficulty + (length == 9 ? 5 : 0), value, name, mode, result, stock);
+    // The native numeral already contains this frame's count-up level.
+    const int value = chart->tier >= 0 ? native_value * 10 + 8 :
+        animated(chart->effective_tenths, current_.counter, current_.duration);
+    return apply(owned, mc, stream, difficulty + (length == 9 ? 5 : 0), value, chart->tier, name, mode, result, stock);
 }
 bool CupRenderer::bitmap(int mc, const char* name, int mode, int& result, StockBitmap stock) noexcept {
     __try { return bitmap_impl(mc, name, mode, result, stock); }

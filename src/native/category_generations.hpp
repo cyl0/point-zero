@@ -32,7 +32,7 @@ struct CategoryGenerationCalls {
 
 // Browsing's concrete bank/root owner. All code, metadata and native calls must
 // already be admitted; accessor/navigation hooks are armed by the enclosing
-// adapter. Definitions point to the retained CategoryMetadata strings.
+// adapter.
 // No native calls at construction or destruction. Keypad8 uses the existing
 // admitted native tick, not a separate input loop or repeat timer.
 // Retire all borrowing callbacks before destruction; live/uncertain banks and
@@ -40,7 +40,7 @@ struct CategoryGenerationCalls {
 class CategoryGenerations final {
 public:
     CategoryGenerations(const AdapterContext&, CategoryGenerationCalls,
-                        std::span<const CategoryMetadataEntry>, CategoryAccessors&, CategoryNavigation&, OriginalFilter&);
+                        CategoryAccessors&, CategoryNavigation&, OriginalFilter&);
     ~CategoryGenerations() noexcept;
     CategoryGenerations(const CategoryGenerations&) = delete;
     CategoryGenerations& operator=(const CategoryGenerations&) = delete;
@@ -90,7 +90,6 @@ private:
     struct Graph { std::uintptr_t owner{}, category{}; };
     AdapterContext context_;
     CategoryGenerationCalls calls_;
-    std::array<CategoryMetadataEntry, CategoryBank::per_style> definitions_{};
     CategoryAccessors& accessors_;
     CategoryNavigation& navigation_;
     OriginalFilter& filter_;

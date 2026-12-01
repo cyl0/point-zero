@@ -79,34 +79,21 @@ void NativeBrowsing::preparing() const {
             context_.state.view().phase == FeaturePhase::preparing,
             "browsing preparation stopped or left its native thread");
 }
-void NativeBrowsing::prepare(std::span<const CategoryMetadataEntry> definitions) {
+void NativeBrowsing::prepare() {
     require(!prepare_attempted_, "browsing preparation already attempted");
     prepare_attempted_ = true;
     thread_ = GetCurrentThreadId();
     preparing();
-    std::array<int, CategoryBank::per_style> ids{};
-    require(definitions.size() == ids.size(), "incomplete private LEVEL definitions");
-    for (std::size_t n = 0; n < ids.size(); ++n) {
-        ids[n] = definitions[n].id;
-        require(definitions[n].definition.difficulty_locked == 1,
-                "invalid private LEVEL definition identity or difficulty policy");
-    }
     // Every finite contract succeeds before constructing even disabled hooks.
     const auto checked = admit(context_);
     preparing();
     const auto memory = context_.memory;
-    metadata_ = std::make_unique<CategoryMetadata>(memory, checked.metadata, definitions);
-    std::array<CategoryMetadataEntry, CategoryBank::per_style> retained{};
-    for (std::size_t n = 0; n < retained.size(); ++n) {
-        const auto definition = metadata_->definition(ids[n]);
-        require(definition != nullptr, "copied private LEVEL definition unavailable");
-        retained[n] = {ids[n], *definition};
-    }
-    accessors_ = std::make_unique<CategoryAccessors>(memory, checked.accessors, ids);
+    metadata_ = std::make_unique<CategoryMetadata>(memory, checked.metadata);
+    accessors_ = std::make_unique<CategoryAccessors>(memory, checked.accessors);
     navigation_ = std::make_unique<CategoryNavigation>(memory, context_.modules.game.range,
         context_.state, checked.navigation.sites, checked.navigation.calls);
     filter_ = std::make_unique<OriginalFilter>(context_);
-    generations_ = std::make_unique<CategoryGenerations>(context_, checked.calls, retained,
+    generations_ = std::make_unique<CategoryGenerations>(context_, checked.calls,
         *accessors_, *navigation_, *filter_);
     auto owner = sort_owner(); owner.context = this;
     sorter_ = std::make_unique<DifficultySort>(context_, checked.sort.calls, owner);

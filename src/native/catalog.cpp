@@ -32,7 +32,7 @@ Catalog bind_catalog(std::span<const RegisteredChart> charts,
         if (i != 0 && !(prepared.assignments[i - 1].key < key))
             throw std::invalid_argument("catalog: prepared keys must be strictly ordered and unique");
         if (!std::isfinite(assignment.supplied) || !std::isfinite(assignment.adapted) ||
-            assignment.tenths < 10 || assignment.tenths > 129)
+            (assignment.tier < 0 && (assignment.tenths < 10 || assignment.tenths > 129)))
             throw std::invalid_argument("catalog: invalid prepared rating value");
         if (assignment.source < 0 ||
             static_cast<std::size_t>(assignment.source) >= prepared.sources.size())
@@ -59,7 +59,12 @@ Catalog bind_catalog(std::span<const RegisteredChart> charts,
     for (const auto& assignment : prepared.assignments) {
         while (row != result.rows_.end() && row->key < assignment.key) ++row;
         if (row != result.rows_.end() && row->key == assignment.key) {
-            row->effective_tenths = assignment.tenths;
+            if (assignment.tier >= 0) {
+                row->effective_tenths = row->native_level * 10 + assignment.tier;
+                row->tier = prepared.tiers[assignment.key.style].at(assignment.tier);
+            } else {
+                row->effective_tenths = assignment.tenths;
+            }
             row->assigned = true;
         }
     }

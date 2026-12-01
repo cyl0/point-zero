@@ -1,6 +1,7 @@
 #pragma once
 
 #include "category_generations.hpp"
+#include "category_metadata.hpp"
 #include "sort_hook.hpp"
 
 namespace point_zero::native {
@@ -18,9 +19,7 @@ public:
     NativeBrowsing& operator=(NativeBrowsing&&) = delete;
 
     // One attempt on the future native browsing thread, while preparing.
-    // Exactly the144 ascending private IDs. Metadata copies all strings;
-    // neither the supplied entries nor their strings are borrowed afterward.
-    void prepare(std::span<const CategoryMetadataEntry>);
+    void prepare();
     // Arm the prepared prerequisites after package loading:
     // the fixed hooks from dependencies to outer lifecycle. No publication.
     void activate();

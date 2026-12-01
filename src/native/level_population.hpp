@@ -17,6 +17,7 @@ struct LevelChart {
     ratings::Key key;
     int native_level{}, effective_tenths{};
     bool assigned{};
+    int tier{-1};
     bool operator==(const LevelChart&) const = default;
 };
 

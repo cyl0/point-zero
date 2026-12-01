@@ -59,9 +59,8 @@ struct CategoryGenerations::Generation {
     bool mapped{}, navigation_bound{}, group_reference{}, uncertain{}, cleanup_attempted{};
     int repair_style{-1}; // Completed native style whose custom publication needs retry.
 
-    Generation(const AdapterContext& c, CategoryGenerationCalls calls,
-               std::span<const CategoryMetadataEntry> definitions)
-        : bank(c.memory, calls.storage, calls.bank, calls.badges, definitions),
+    Generation(const AdapterContext& c, CategoryGenerationCalls calls)
+        : bank(c.memory, calls.storage, calls.bank, calls.badges),
           roots(std::make_unique<CategoryRoots>(c.memory, c.modules.game.range, calls.vectors)) {}
     bool references(std::uintptr_t category) const noexcept {
         return category && std::any_of(bindings.begin(), bindings.end(), [category](const auto& b) {
@@ -85,7 +84,7 @@ struct CategoryGenerations::Selection {
 };
 
 CategoryGenerations::CategoryGenerations(const AdapterContext& context, CategoryGenerationCalls calls,
-        std::span<const CategoryMetadataEntry> definitions, CategoryAccessors& accessors,
+        CategoryAccessors& accessors,
         CategoryNavigation& navigation, OriginalFilter& filter)
     : context_(context), calls_(calls), accessors_(accessors), navigation_(navigation), filter_(filter),
       population_(context.memory, context.modules.game.range, context.catalog) {
@@ -99,15 +98,8 @@ CategoryGenerations::CategoryGenerations(const AdapterContext& context, Category
         !calls.mode || !calls.style || !calls.options || !calls.battle || !calls.close ||
         !calls.selection.current || !calls.selection.restore || !calls.chart_difficulty || !calls.keypad || !calls.modal || !calls.rebuild ||
         !calls.list_state || !calls.reset_list ||
-        !r.settings || !r.persistent || !r.store || !r.save || !r.clear || !r.group || !r.sound ||
-        definitions.size() != definitions_.size())
+        !r.settings || !r.persistent || !r.store || !r.save || !r.clear || !r.group || !r.sound)
         throw std::invalid_argument("incomplete native category generation dependencies");
-    for (std::size_t n = 0; n < definitions.size(); ++n) {
-        if (definitions[n].id != definitions.front().id + static_cast<int>(n) ||
-            definitions[n].definition.difficulty_locked != 1)
-            throw std::invalid_argument("invalid native category generation definitions");
-        definitions_[n] = definitions[n];
-    }
 }
 CategoryGenerations::~CategoryGenerations() noexcept = default;
 void CategoryGenerations::prepare() {
@@ -175,7 +167,7 @@ bool CategoryGenerations::initialize(std::uintptr_t navigation) {
     for (const auto& old : generations_)
         if (old->group == group && old->group_reference) return false;
 
-    auto owned = std::make_unique<Generation>(context_, calls_, definitions_);
+    auto owned = std::make_unique<Generation>(context_, calls_);
     auto& g = *owned;
     g.manager = manager; g.list = list; g.group = group; g.navigation = navigation;
     generations_.push_back(std::move(owned));

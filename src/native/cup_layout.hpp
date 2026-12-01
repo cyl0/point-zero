@@ -12,5 +12,5 @@ using Placement = std::array<Transform, 3>;
 // Output order: whole, fraction, point. Native 94x66 whole cells stay at scale1;
 // fraction/point transforms are the accepted archive's matching placements.
 // Returns false for invalid input and leaves out unchanged.
-bool placement(int family, int tenths, Placement& out) noexcept;
+bool placement(int family, int tenths, Placement& out, int tier = -1) noexcept;
 } // namespace point_zero::native::cup_art
