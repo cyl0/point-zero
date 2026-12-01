@@ -42,8 +42,8 @@ private:
 // Native keys permit styles 0/1 and difficulties 0..4 (including native DPB),
 // positive int32 song IDs and levels 1..12. Prepared keys must follow the public
 // ratings format (no DPB), be strictly ordered/unique, and carry finite values,
-// tenths 10..129 and an in-range source index. Numerical consistency/precedence
-// belongs to ratings::prepare; this function never normalizes or fits again.
+// tenths 10..129 and an in-range source index. Tier estimates use the registered
+// stock levels; numeric scale adaptation is already complete.
 //
 // Throws std::invalid_argument for invalid input, or propagates allocation
 // failure. Inputs are never modified; no partial result is published. Build a

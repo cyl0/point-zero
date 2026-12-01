@@ -379,6 +379,15 @@ J payload(const Snapshot& snapshot, Alloc& a) {
             .AddMember("overlap", static_cast<uint64_t>(t.fit.overlap), a)
             .AddMember("iterations", t.fit.iterations, a)
             .AddMember("censored_pairs", static_cast<uint64_t>(t.censored_pairs), a);
+        if (!t.tier_inputs.empty()) {
+            J inputs(rapidjson::kArrayType);
+            for (const auto& [key, value] : t.tier_inputs) {
+                J input(rapidjson::kArrayType);
+                input.PushBack(key.song, a).PushBack(key.difficulty, a).PushBack(value, a);
+                inputs.PushBack(input, a);
+            }
+            f.AddMember("tier_inputs", inputs, a);
+        }
         transforms.PushBack(f, a);
     }
     for (const auto& row : snapshot.assignments) {
@@ -458,6 +467,15 @@ bool restore_cache(Snapshot& out, const Lists& lists, std::string_view bytes) {
                 t.censored_pairs = count(field(row, "censored_pairs"));
                 if (!(t.fit.a > 0) || t.fit.iterations < 0 || t.fit.iterations > 20 || t.fit.reason.empty())
                     return false;
+                if (row.HasMember("tier_inputs")) {
+                    const auto& inputs = row["tier_inputs"];
+                    if (!inputs.IsArray() || !tier_reference || metadata[source].adapter == tier_adapter)
+                        return false;
+                    for (const auto& input : inputs.GetArray()) {
+                        if (!input.IsArray() || input.Size() != 3) return false;
+                        t.tier_inputs.emplace_back(Key{integer(input[0]), style, integer(input[1])}, number(input[2]));
+                    }
+                }
                 restored_transforms.push_back(std::move(t));
             }
         }
@@ -615,6 +633,11 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
                     for (const auto& [key, value] : sources[i].ratings)
                         if (key.style == style)
                             merged[key] = {key, 0, 0, 0, i, value.entry, value.tier};
+                } else if (sources[i].tiers.empty() && result.config.adaptation[style] == Adaptation::affine) {
+                    t.fit.reason = "tier_estimate";
+                    for (const auto& [key, value] : sources[i].ratings)
+                        if (key.style == style && !censored(sources[i], value.number))
+                            t.tier_inputs.emplace_back(key, value.number);
                 }
                 result.transforms.push_back(std::move(t));
                 continue;

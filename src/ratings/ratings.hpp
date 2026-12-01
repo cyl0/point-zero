@@ -9,12 +9,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace point_zero::ratings {
 
 // Internal C++ interface. Only the separately versioned C interface crosses DLLs.
-inline constexpr std::string_view pipeline_revision = "point-zero-ratings-8";
+inline constexpr std::string_view pipeline_revision = "point-zero-ratings-9";
 inline constexpr std::array<std::string_view, 10> tier_labels{
     "F", "E", "D", "C", "B", "B+", "A", "A+", "S", "S+"};
 enum class Adaptation { none, affine };
@@ -41,6 +42,7 @@ struct Transform {
     int style{}, source{}, reference{-1};
     affine::Fit fit;
     std::size_t censored_pairs{};
+    std::vector<std::pair<Key, double>> tier_inputs;
 };
 
 struct Assignment {
