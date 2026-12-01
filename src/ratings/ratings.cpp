@@ -284,6 +284,24 @@ void parse_playlist(Source& s) {
 bool censored(const Source& s, double value) {
     return (s.lower && value <= *s.lower) || (s.upper && value >= *s.upper);
 }
+bool on_reference_scale(const Transform& t) {
+    return t.source == t.reference || t.fit.reason == "affine" || t.fit.reason == "affine_at_limit";
+}
+std::optional<Assignment> beyond_bound(Key key, double bound, bool lower,
+                                       const std::vector<Source>& sources,
+                                       const std::vector<Transform>& previous) {
+    for (auto it = previous.rbegin(); it != previous.rend(); ++it) {
+        if (it->style != key.style || !on_reference_scale(*it)) continue;
+        const auto& source = sources[it->source];
+        const auto match = source.ratings.find(key);
+        if (match == source.ratings.end() || censored(source, match->second.number)) continue;
+        const auto& value = match->second;
+        const double adapted = std::fma(it->fit.a, value.number, it->fit.b);
+        if (lower ? adapted < bound : adapted > bound)
+            return Assignment{key, value.number, adapted, normalize(adapted), it->source, value.entry};
+    }
+    return std::nullopt;
+}
 bool has_style(const Source& s, int style) {
     return std::any_of(s.ratings.begin(), s.ratings.end(),
                        [style](const auto& row) { return row.first.style == style; });
@@ -336,6 +354,7 @@ std::string fingerprint(const Config& c, const std::vector<Source>& sources, con
         J row(rapidjson::kObjectType), files(rapidjson::kArrayType);
         row.AddMember("adaptation", string(c.adaptation[style] == Adaptation::none ? "none" : "affine", a), a);
         row.AddMember("reference", string(c.reference[style], a), a);
+        row.AddMember("decensor", c.decensor[style], a);
         for (int i : lists[style]) {
             const auto& s = sources[i].info;
             J file(rapidjson::kArrayType);
@@ -565,6 +584,10 @@ Config parse_config(const fs::path& config_path, std::string_view bytes) {
             config.adaptation[style] = value == "none" ? Adaptation::none : Adaptation::affine;
         } else if (key == "scale-reference-sp" || key == "scale-reference-dp") {
             config.reference[style] = value == "last" ? value : utf8(resolve(config_path, value));
+        } else if (key == "decensor-sp" || key == "decensor-dp") {
+            if (value != "true" && value != "false")
+                throw std::runtime_error("expected true or false for " + key);
+            config.decensor[style] = value == "true";
         } else if (key == "update-channel") {
             if (value != "stable" && value != "preview")
                 throw std::runtime_error("unsupported update channel: " + value);
@@ -644,7 +667,8 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
             }
             t.fit.reason = result.config.adaptation[style] == Adaptation::none ? "disabled"
                          : i == reference ? "reference" : "no_reference";
-            if (result.config.adaptation[style] == Adaptation::affine && reference >= 0 && i != reference) {
+            const bool converting = result.config.adaptation[style] == Adaptation::affine && reference >= 0 && i != reference;
+            if (converting) {
                 std::vector<affine::Pair> pairs;
                 for (const auto& [key, value] : sources[i].ratings) {
                     if (key.style != style) continue;
@@ -658,7 +682,18 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
             }
             for (const auto& [key, value] : sources[i].ratings) {
                 if (key.style != style) continue;
-                const double adapted = std::fma(t.fit.a, value.number, t.fit.b);
+                double adapted = std::fma(t.fit.a, value.number, t.fit.b);
+                if (censored(sources[i], value.number)) {
+                    if (result.config.decensor[style] && on_reference_scale(t)) {
+                        const auto& s = sources[i];
+                        const bool lower = s.lower && value.number <= *s.lower;
+                        adapted = std::fma(t.fit.a, lower ? *s.lower : *s.upper, t.fit.b);
+                        if (auto row = beyond_bound(key, adapted, lower, sources, result.transforms)) {
+                            merged[key] = std::move(*row);
+                            continue;
+                        }
+                    } else if (converting) continue;
+                }
                 merged[key] = {key, value.number, adapted, normalize(adapted), i, value.entry};
             }
             result.transforms.push_back(std::move(t));

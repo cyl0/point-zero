@@ -15,7 +15,7 @@
 namespace point_zero::ratings {
 
 // Internal C++ interface. Only the separately versioned C interface crosses DLLs.
-inline constexpr std::string_view pipeline_revision = "point-zero-ratings-9";
+inline constexpr std::string_view pipeline_revision = "point-zero-ratings-10";
 inline constexpr std::array<std::string_view, 10> tier_labels{
     "F", "E", "D", "C", "B", "B+", "A", "A+", "S", "S+"};
 enum class Adaptation { none, affine };
@@ -31,6 +31,7 @@ struct Config {
     std::array<std::vector<std::filesystem::path>, 2> files;
     std::array<Adaptation, 2> adaptation{Adaptation::affine, Adaptation::affine};
     std::array<std::string, 2> reference{"last", "last"};
+    std::array<bool, 2> decensor{};
 };
 
 struct SourceInfo {
