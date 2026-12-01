@@ -258,7 +258,9 @@ CategoryGenerations::Exchange CategoryGenerations::withdraw_roots(Generation& g)
 
 bool CategoryGenerations::tick_context(std::uintptr_t scene, Tick& out) {
     if (!current_ || current_->uncertain || changing_ || building_ || summary_ || restoring_ || returning_depth_ || refreshing_depth_ || requesting_ ||
-        initializing_depth_ || !pointer(scene, 0x20F9) || scene + 0x4B8 != current_->navigation) return false;
+        initializing_depth_) return false;
+    const auto& bindings = game_bindings(context_.modules.game.range).category_generations;
+    if (!pointer(scene, bindings.scene_confirm_offset + sizeof(std::uint8_t)) || scene + 0x4B8 != current_->navigation) return false;
     out.generation = current_; out.scene = scene; out.navigation = current_->navigation;
     out.manager = current_->manager; out.list = current_->list; out.view = context_.state.view();
     if (out.view.phase != FeaturePhase::ready || out.view.battle) return false;
@@ -270,15 +272,15 @@ bool CategoryGenerations::tick_context(std::uintptr_t scene, Tick& out) {
     if (!read_scene_owner(context_.memory, context_.modules.game.range, manager, list, out.manager, out.list) ||
         !read_scene_styles(context_.memory, manager, list, out.style, style) ||
         out.style < 0 || out.style > 1 || style != out.style ||
-        !read(context_.memory, game + game_bindings(context_.modules.game.range).category_generations.dp_flag_rva, out.dp) || out.dp != out.style ||
-        !read(context_.memory, game + game_bindings(context_.modules.game.range).category_generations.active_flags_rva, out.active) ||
+        !read(context_.memory, game + bindings.dp_flag_rva, out.dp) || out.dp != out.style ||
+        !read(context_.memory, game + bindings.active_flags_rva, out.active) ||
         !read(context_.memory, scene + 0x98, out.controller) || !pointer(out.controller, 0x52) ||
         !read(context_.memory, out.controller, target) || target != scene ||
-        !read(context_.memory, out.controller + 8, callback) || callback != game + game_bindings(context_.modules.game.range).category_generations.idle_callback_rva ||
+        !read(context_.memory, out.controller + 8, callback) || callback != game + bindings.idle_callback_rva ||
         !read(context_.memory, out.controller + 0x10, adjustment) || adjustment ||
         !read(context_.memory, out.controller + 0x38, queued) || queued ||
         !read(context_.memory, out.controller + 0x51, enabled) || !enabled ||
-        !read(context_.memory, scene + 0x20F8, confirm) || confirm ||
+        !read(context_.memory, scene + bindings.scene_confirm_offset, confirm) || confirm ||
         !read(context_.memory, out.navigation + 6, busy) || busy ||
         !read(context_.memory, out.navigation + 5, open) || open > 1 || calls_.modal() != 0) return false;
     for (const auto active : out.active) if (active < 0 || active > 1) return false;
@@ -647,13 +649,15 @@ bool CategoryGenerations::invalidate_refresh_cache(std::uintptr_t scene) noexcep
     // 8EC389..8EC3CC compares the cached requested style, stores style/BATTLE,
     // THEN calls refresh. Invalidating only that cache forces the next native
     // tick to retry; it neither replays refresh here nor changes actual style.
-    if (!pointer(scene, 0x20F8)) return false;
+    const auto& bindings = game_bindings(context_.modules.game.range).category_generations;
+    if (!pointer(scene, bindings.scene_cached_style_offset + sizeof(int))) return false;
     std::uintptr_t vtable{};
-    if (!read(context_.memory, scene, vtable) || vtable != context_.modules.game.range.base + game_bindings(context_.modules.game.range).category_generations.scene_vtable_rva ||
-        !readable_range(context_.memory, scene + 0x20F4, sizeof(int), RangeUse::private_writable)) return false;
+    const auto cached_style = scene + bindings.scene_cached_style_offset;
+    if (!read(context_.memory, scene, vtable) || vtable != context_.modules.game.range.base + bindings.scene_vtable_rva ||
+        !readable_range(context_.memory, cached_style, sizeof(int), RangeUse::private_writable)) return false;
     const int invalid = -1; // Requested native style is always 0 or 1.
     __try {
-        std::memcpy(reinterpret_cast<void*>(scene + 0x20F4), &invalid, sizeof(invalid));
+        std::memcpy(reinterpret_cast<void*>(cached_style), &invalid, sizeof(invalid));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

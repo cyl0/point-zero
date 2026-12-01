@@ -66,6 +66,8 @@ struct CategoryGenerations {
     std::uint32_t active_flags_rva = 0xB60A5E0;
     std::uint32_t idle_callback_rva = 0x8DA460;
     std::uint32_t filter_restore_caller_rva = 0x5EFAD0;
+    std::uint32_t scene_cached_style_offset = 0x20F4;
+    std::uint32_t scene_confirm_offset = 0x20F8;
 };
 struct CategoryLifecycleContract {
 struct Pin { std::uint32_t begin, end; };
@@ -385,6 +387,7 @@ struct GameBindings {
 };
 extern const GameBindings october_bindings;
 extern const GameBindings october27_bindings;
+extern const GameBindings november24_bindings;
 extern const GameBindings september16_bindings;
 extern const GameBindings september16_012_bindings;
 extern const GameBindings september30_bindings;

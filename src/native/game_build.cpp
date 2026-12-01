@@ -52,6 +52,10 @@ constexpr GameBuildIdentity qualified_2026102700{
     0x6AD9970D, 0x0C5A3000, 0x00ADFD5C,
     {0xF7, 0xD3, 0xA1, 0xE4, 0x80, 0xB8, 0x61, 0x42,
      0x9A, 0x94, 0xDC, 0x05, 0xB7, 0xBF, 0x21, 0xDA}, 1};
+constexpr GameBuildIdentity qualified_2026112400{
+    0x6AF6CAF8, 0x0C5BD000, 0x00AF15BC,
+    {0x2A, 0xFB, 0xB9, 0xF6, 0x41, 0x8E, 0x3F, 0x40,
+     0x8E, 0x11, 0xC5, 0xE9, 0x5C, 0xB0, 0x12, 0xCA}, 1};
 } // namespace
 
 GameBuildIdentity inspect_game_build(MemoryView memory, const ImageInfo& image) {
@@ -105,6 +109,7 @@ constexpr GameBuild builds[]{
     {tested_2026093000, "2026093000", &september30_bindings},
     {tested_2026101300, "2026101300", &october_bindings},
     {qualified_2026102700, "2026102700", &october27_bindings},
+    {qualified_2026112400, "2026112400", &november24_bindings},
 };
 }
 const GameBuild& select_game_build(MemoryView memory, const ImageInfo& image) {
