@@ -56,9 +56,10 @@ std::string_view without_bom(std::string_view s) {
 fs::path resolve(const fs::path& config, const std::string& value) {
     if (value.empty() || value.find("://") != value.npos)
         throw std::runtime_error("expected a nonempty local path");
-    const fs::path p(std::u8string(value.begin(), value.end()));
+    fs::path p(std::u8string(value.begin(), value.end()));
+    if (!p.has_parent_path()) p = "point-zero/ratings" / p;
     // No filesystem canonicalization or hidden reads in pure preparation.
-    return (p.is_absolute() ? p : config.parent_path() / p).lexically_normal();
+    return (config.parent_path() / p).lexically_normal();
 }
 J string(std::string_view s, Alloc& a) {
     if (s.size() > std::numeric_limits<rapidjson::SizeType>::max())
