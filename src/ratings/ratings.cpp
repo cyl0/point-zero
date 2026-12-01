@@ -307,6 +307,13 @@ bool has_style(const Source& s, int style) {
     return std::any_of(s.ratings.begin(), s.ratings.end(),
                        [style](const auto& row) { return row.first.style == style; });
 }
+void include_tiers(std::vector<int>& display, const std::vector<int>& tiers) {
+    auto next = display.end();
+    for (auto it = tiers.rbegin(); it != tiers.rend(); ++it) {
+        const auto found = std::find(display.begin(), display.end(), *it);
+        next = found == display.end() ? display.insert(next, *it) : found;
+    }
+}
 bool suitable(const Source& s, int style) {
     std::size_t anchors{};
     double low = std::numeric_limits<double>::infinity(), high = -low;
@@ -401,9 +408,10 @@ J payload(const Snapshot& snapshot, Alloc& a) {
             .AddMember("censored_pairs", static_cast<uint64_t>(t.censored_pairs), a);
         if (!t.tier_inputs.empty()) {
             J inputs(rapidjson::kArrayType);
-            for (const auto& [key, value] : t.tier_inputs) {
+            for (const auto& [key, value, fallback_rank] : t.tier_inputs) {
                 J input(rapidjson::kArrayType);
                 input.PushBack(key.song, a).PushBack(key.difficulty, a).PushBack(value, a);
+                if (fallback_rank >= 0) input.PushBack(fallback_rank, a);
                 inputs.PushBack(input, a);
             }
             f.AddMember("tier_inputs", inputs, a);
@@ -489,11 +497,13 @@ bool restore_cache(Snapshot& out, const Lists& lists, std::string_view bytes) {
                     return false;
                 if (row.HasMember("tier_inputs")) {
                     const auto& inputs = row["tier_inputs"];
-                    if (!inputs.IsArray() || !tier_reference || metadata[source].adapter == tier_adapter)
-                        return false;
+                    if (!inputs.IsArray() || !tier_reference) return false;
+                    const bool tier_source = metadata[source].adapter == tier_adapter;
                     for (const auto& input : inputs.GetArray()) {
-                        if (!input.IsArray() || input.Size() != 3) return false;
-                        t.tier_inputs.emplace_back(Key{integer(input[0]), style, integer(input[1])}, number(input[2]));
+                        if (!input.IsArray() || input.Size() != (tier_source ? 4u : 3u)) return false;
+                        const int rank = tier_source ? integer(input[3]) : -1;
+                        if (tier_source && static_cast<std::size_t>(rank) >= restored_tiers[style].size()) return false;
+                        t.tier_inputs.emplace_back(Key{integer(input[0]), style, integer(input[1])}, number(input[2]), rank);
                     }
                 }
                 restored_transforms.push_back(std::move(t));
@@ -646,17 +656,28 @@ Snapshot prepare(const fs::path& config_path, const ReadInput& read, std::string
     result.transforms.reserve(lists[0].size() + lists[1].size());
     for (int style = 0; style < 2; ++style) {
         const int reference = select_reference(result.config, style, lists[style], sources, indices);
-        if (reference >= 0) result.tiers[style] = sources[reference].tiers;
+        auto& tiers = result.tiers[style];
+        if (reference >= 0) tiers = sources[reference].tiers;
+        if (!tiers.empty()) {
+            for (auto it = lists[style].rbegin(); it != lists[style].rend(); ++it) {
+                const auto& s = sources[*it];
+                if (*it != reference && !s.tiers.empty() && has_style(s, style)) include_tiers(tiers, s.tiers);
+            }
+        }
         for (int i : lists[style]) {
             Transform t;
             t.style = style; t.source = i; t.reference = reference;
-            if (!result.tiers[style].empty() || !sources[i].tiers.empty()) {
+            if (!tiers.empty() || !sources[i].tiers.empty()) {
                 t.fit.reason = "ignored_source";
-                if (i == reference) {
-                    t.fit.reason = "reference";
-                    for (const auto& [key, value] : sources[i].ratings)
-                        if (key.style == style)
-                            merged[key] = {key, 0, 0, 0, i, value.entry, value.tier};
+                if (!tiers.empty() && !sources[i].tiers.empty()) {
+                    t.fit.reason = i == reference ? "reference" : "tier_fallback";
+                    for (const auto& [key, value] : sources[i].ratings) {
+                        if (key.style != style) continue;
+                        const int label = sources[i].tiers[value.tier];
+                        const int rank = static_cast<int>(std::find(tiers.begin(), tiers.end(), label) - tiers.begin());
+                        if (i == reference) merged[key] = {key, 0, 0, 0, i, value.entry, rank};
+                        else t.tier_inputs.emplace_back(key, value.tier, rank);
+                    }
                 } else if (sources[i].tiers.empty() && result.config.adaptation[style] == Adaptation::affine) {
                     t.fit.reason = "tier_estimate";
                     for (const auto& [key, value] : sources[i].ratings)

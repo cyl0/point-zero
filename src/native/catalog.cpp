@@ -55,7 +55,10 @@ struct TierLevel {
 
         const double low = anchors.front().first, high = anchors.back().first;
         for (const auto& [row, value] : missing) {
-            if (difficulties[row->key.difficulty] && low <= value && value <= high) {
+            const bool covered = row->tier >= 0
+                ? std::ranges::binary_search(anchors, value, {}, &std::pair<double, int>::first)
+                : low <= value && value <= high;
+            if (difficulties[row->key.difficulty] && covered) {
                 const auto rank = std::upper_bound(cuts.begin(), cuts.end(), value) - cuts.begin();
                 set_tier(*row, static_cast<int>(rank), tiers);
             }
@@ -66,19 +69,24 @@ struct TierLevel {
 void fill_tier_gaps(std::vector<CatalogRow>& rows, const ratings::Snapshot& prepared,
                     const ratings::Transform& source) {
     std::array<TierLevel, 12> levels;
-    for (const auto& [key, value] : source.tier_inputs) {
+    const auto& tiers = prepared.tiers[source.style];
+    const bool adapt = prepared.config.adaptation[source.style] == ratings::Adaptation::affine;
+    for (const auto& [key, value, fallback_rank] : source.tier_inputs) {
         auto row = std::ranges::lower_bound(rows, key, {}, &CatalogRow::key);
         if (row == rows.end() || row->key != key) continue;
+        const bool missing = !row->assigned;
+        if (missing && fallback_rank >= 0) set_tier(*row, fallback_rank, tiers);
+        if (!adapt) continue;
         auto& level = levels[row->native_level - 1];
-        if (const auto* direct = prepared.find(key)) {
+        if (missing) {
+            level.missing.emplace_back(&*row, value);
+        } else if (const auto* direct = prepared.find(key)) {
             level.anchors.emplace_back(value, direct->tier);
             level.songs.insert(key.song);
             level.difficulties[key.difficulty] = true;
-        } else if (!row->assigned) {
-            level.missing.emplace_back(&*row, value);
         }
     }
-    for (auto& level : levels) level.fill(prepared.tiers[source.style]);
+    for (auto& level : levels) level.fill(tiers);
 }
 
 } // namespace
